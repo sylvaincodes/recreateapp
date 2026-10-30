@@ -18,6 +18,11 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
+
+   console.log('--- ENV TEST [APP] ---');
+    console.log('APP_TEST_VARS:', process.env.NEXT_PUBLIC_API_URL || 'NOT FOUND');
+    console.log('----------------------');
+
   return (
     <html
       lang="en"

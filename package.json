@@ -8,6 +8,7 @@
     "lint": "turbo run lint"
   },
   "devDependencies": {
+    "dotenv-cli": "^11.1.0",
     "turbo": "^2.0.0"
   }
 }
