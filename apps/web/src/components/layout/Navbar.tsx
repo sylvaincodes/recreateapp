@@ -1,0 +1,164 @@
+"use client"
+
+import Link from "next/link"
+import { useState } from "react"
+import { Menu, LogOut } from "lucide-react"
+import { Button } from "@/components/ui/button"
+
+type Session = {
+  user: { id: string; email: string; name?: string | null; role?: string } | null
+  expires: string | null
+} | null
+
+const navLinks = [
+  { href: "/templates", label: "Templates" },
+  { href: "/dashboard", label: "Dashboard" },
+]
+
+const adminNavItems = [
+  { href: "/admin", label: "Dashboard", icon: "📊" },
+  { href: "/admin/templates", label: "Templates", icon: "🎬" },
+  { href: "/admin/generations", label: "Generations", icon: "⚡" },
+  { href: "/admin/accounts", label: "Accounts", icon: "👥" },
+]
+
+export function Navbar({
+  session,
+}: {
+  session?: Session;
+}) {
+  const [open, setOpen] = useState(false)
+  const isAdmin = !!session
+
+  const handleSignOut = async () => {
+    try {
+      await fetch("/api/auth/sign-out", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      })
+    } catch {
+      // ignore
+    }
+    setOpen(false)
+    if (typeof window !== "undefined") {
+      window.location.href = "/admin/login"
+    }
+  }
+
+  return (
+    <header className="sticky top-0 z-40 w-full border-b border-line bg-base/80 backdrop-blur supports-[backdrop-filter]:bg-base/60">
+      <div className="container mx-auto px-4 py-4">
+        <nav className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="h-8 w-8 rounded-full bg-accent flex items-center justify-center">
+              <span className="text-black font-display font-bold text-xs tracking-tighter">
+                R
+              </span>
+            </div>
+            <Link
+              href={isAdmin ? "/admin" : "/marketing"}
+              className="font-display font-bold text-lg tracking-tight text-foreground"
+            >
+              Recreate
+            </Link>
+          </div>
+
+          {isAdmin ? (
+            <div className="hidden md:flex items-center gap-6">
+              {adminNavItems.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className="text-sm text-muted hover:text-accent transition-colors"
+                >
+                  {item.label}
+                </Link>
+              ))}
+              <div className="flex items-center gap-3">
+                <span className="text-xs text-muted font-mono">
+                  {session?.user?.email}
+                </span>
+                <button
+                  onClick={handleSignOut}
+                  className="rounded-full p-2 text-muted hover:text-red-400 transition-colors"
+                  aria-label="Sign out"
+                >
+                  <LogOut className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="hidden md:flex items-center gap-6">
+              {navLinks.map((link) => (
+                <Link
+                  key={link.href}
+                  href={link.href}
+                  className="text-sm text-muted hover:text-accent transition-colors"
+                >
+                  {link.label}
+                </Link>
+              ))}
+              <div className="flex items-center gap-3">
+                <Link href="/sign-in">
+                  <Button variant="outline" size="sm" className="h-9 px-3">
+                    Sign in
+                  </Button>
+                </Link>
+                <Button size="sm" className="h-9 px-3">
+                  Start free
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <div className="md:hidden flex items-center gap-2">
+            <button
+              onClick={() => setOpen((o) => !o)}
+              className="rounded-full p-2 text-muted hover:text-accent transition-colors"
+              aria-label="Open menu"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+          </div>
+        </nav>
+
+        {open && (
+          <div
+            className="md:hidden absolute top-full left-0 right-0 border-t border-line bg-base py-4 px-4 space-y-2"
+          >
+            {(isAdmin ? adminNavItems : navLinks).map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={() => setOpen(false)}
+                className="block text-sm text-muted hover:text-accent transition-colors px-3 py-2 rounded-lg"
+              >
+                {item.label}
+              </Link>
+            ))}
+            {isAdmin ? (
+              <div className="flex items-center gap-3 px-3 py-2 rounded-lg border border-line/50">
+                <span className="text-xs text-muted font-mono">
+                  {session?.user?.email}
+                </span>
+                <button
+                  onClick={handleSignOut}
+                  className="text-xs text-muted hover:text-red-400"
+                >
+                  Sign out
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2 px-3 py-2 rounded-lg border border-line/50">
+                <Link href="/sign-in" className="text-sm text-muted hover:text-accent transition-colors">
+                  Sign in
+                </Link>
+                <Button className="w-full">Start free</Button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </header>
+  )
+}
