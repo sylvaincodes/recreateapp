@@ -3,10 +3,19 @@ import type {
   AdminStats,
   AdminTemplate,
   AdminUser,
+  CreateProviderModelInput,
+  ProviderModel,
+  UpdateProviderModelInput,
 } from "@repo/shared"
 import { getToken } from "./auth-client"
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api/v1"
+const configuredApiUrl =
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000"
+const API_BASE = configuredApiUrl
+  .replace(/\/+$/, "")
+  .endsWith("/api/v1")
+  ? configuredApiUrl.replace(/\/+$/, "")
+  : `${configuredApiUrl.replace(/\/+$/, "")}/api/v1`
 const REQUEST_TIMEOUT_MS = 15_000
 
 export interface Me {
@@ -17,14 +26,50 @@ export interface Me {
   status: string
 }
 
+export interface PresignUploadResult {
+  key: string
+  uploadUrl: string
+  publicUrl: string
+  expiresIn: number
+}
+
+export interface CompleteUploadResult {
+  key: string
+  publicUrl: string
+  size: number | null
+  contentType: string | null
+}
+
 export class ApiError extends Error {
   status: number
 
-  constructor(status: number) {
-    super(`API error: ${status}`)
+  constructor(status: number, message?: string) {
+    super(message || `API error: ${status}`)
     this.name = "ApiError"
     this.status = status
   }
+}
+
+async function toApiError(res: Response): Promise<ApiError> {
+  const text = await res.text().catch(() => "")
+  if (!text) return new ApiError(res.status)
+
+  try {
+    const body = JSON.parse(text) as { message?: unknown; error?: unknown }
+    const message =
+      typeof body.message === "string"
+        ? body.message
+        : Array.isArray(body.message)
+          ? body.message.join(", ")
+          : typeof body.error === "string"
+            ? body.error
+            : ""
+    if (message) return new ApiError(res.status, message.slice(0, 500))
+  } catch {
+    // Fall through to the raw response body.
+  }
+
+  return new ApiError(res.status, text.slice(0, 500))
 }
 
 async function fetchWithTimeout(
@@ -61,7 +106,7 @@ export async function apiRequest<T>(
   })
 
   if (!res.ok) {
-    throw new ApiError(res.status)
+    throw await toApiError(res)
   }
 
   return res.json()
@@ -113,15 +158,15 @@ export async function apiRequestWithCache<T>(
         ...options,
       })
       if (!res2.ok) {
-        throw new ApiError(res2.status)
+        throw await toApiError(res2)
       }
       return res2.json()
     }
-    throw new ApiError(res.status)
+    throw await toApiError(res)
   }
 
   if (!res.ok) {
-    throw new ApiError(res.status)
+    throw await toApiError(res)
   }
 
   return res.json()
@@ -165,6 +210,44 @@ export const api = {
       delete: (id: string) =>
         apiRequestWithCache<{ ok: boolean }>(`/admin/templates/${id}`, {
           method: "DELETE",
+        }),
+    },
+    models: {
+      getAll: (params?: { status?: string; mode?: string }) => {
+        const search = new URLSearchParams()
+        if (params?.status) search.set("status", params.status)
+        if (params?.mode) search.set("mode", params.mode)
+        const query = search.toString()
+        return apiRequestWithCache<ProviderModel[]>(
+          `/admin/models${query ? `?${query}` : ""}`,
+        )
+      },
+      create: (data: CreateProviderModelInput) =>
+        apiRequestWithCache<ProviderModel>("/admin/models", {
+          method: "POST",
+          body: JSON.stringify(data),
+        }),
+      update: (id: string, data: UpdateProviderModelInput) =>
+        apiRequestWithCache<ProviderModel>(`/admin/models/${id}`, {
+          method: "PATCH",
+          body: JSON.stringify(data),
+        }),
+    },
+    uploads: {
+      presign: (data: {
+        fileName: string
+        contentType: string
+        kind: "source_video" | "preview_video" | "poster"
+        size?: number
+      }) =>
+        apiRequestWithCache<PresignUploadResult>("/admin/uploads/presign", {
+          method: "POST",
+          body: JSON.stringify(data),
+        }),
+      complete: (key: string) =>
+        apiRequestWithCache<CompleteUploadResult>("/admin/uploads/complete", {
+          method: "POST",
+          body: JSON.stringify({ key }),
         }),
     },
     generations: {

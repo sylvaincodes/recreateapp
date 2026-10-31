@@ -1,6 +1,7 @@
 "use client"
 
 import { api } from "@/lib/api"
+import { useRouter } from "next/navigation"
 import { useEffect, useState } from "react"
 import { DashboardStats } from "@/components/modules/admin"
 
@@ -18,16 +19,43 @@ const DEFAULT_STATS: any = {
 }
 
 export default function AdminDashboardPage() {
+  const router = useRouter()
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null)
   const [stats, setStats] = useState(DEFAULT_STATS)
 
   useEffect(() => {
     api.admin
-      .stats()
-      .then((statsData) => setStats(statsData || DEFAULT_STATS))
+      .me()
+      .then((profile) => {
+        if (profile.role === "ADMIN") {
+          setIsAuthenticated(true)
+          return api.admin.stats()
+        }
+        router.push("/admin/login")
+      })
+      .then((statsData) => {
+        setStats(statsData || DEFAULT_STATS)
+      })
       .catch(() => {
-        // Keep the default stats when the endpoint is unavailable.
+        router.push("/admin/login")
       })
   }, [])
+
+  if (isAuthenticated === null) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-base">
+        <div className="text-center">
+          <h2 className="font-display text-xl font-semibold tracking-tight text-foreground">
+            Loading…
+          </h2>
+        </div>
+      </div>
+    )
+  }
+
+  if (!isAuthenticated) {
+    return null
+  }
 
   return <DashboardStats session={null} stats={stats} />
 }

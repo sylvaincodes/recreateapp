@@ -1,12 +1,28 @@
 // src/config/env.schema.ts
 import { z } from "zod";
 
+const optionalEnv = z.preprocess(
+  (value) => (value === "" ? undefined : value),
+  z.string().optional(),
+);
+
+const optionalUrlEnv = z.preprocess(
+  (value) => (value === "" ? undefined : value),
+  z.string().url().optional(),
+);
+
 export const envSchema = z.object({
   DATABASE_URL: z.string().url("DATABASE_URL must be a valid PostgreSQL connection string"),
   API_PORT: z.string().default("4000"),
   NEON_AUTH_BASE_URL: z.string().url("NEON_AUTH_BASE_URL must be a valid URL (Managed Better Auth URL from Neon console)"),
   WEB_ORIGIN: z.string().url("WEB_ORIGIN must be a valid origin (e.g. http://localhost:3000)"),
   NODE_ENV: z.string().default("development"),
+  FAL_KEY: optionalEnv,
+  R2_ACCOUNT_ID: optionalEnv,
+  R2_ACCESS_KEY_ID: optionalEnv,
+  R2_SECRET_ACCESS_KEY: optionalEnv,
+  R2_BUCKET: optionalEnv,
+  R2_PUBLIC_BASE_URL: optionalUrlEnv,
 });
 
 export type Env = z.infer<typeof envSchema>;

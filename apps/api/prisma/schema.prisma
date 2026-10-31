@@ -25,15 +25,136 @@ enum Status {
   BANNED
 }
 
+enum ProviderModelStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum TemplateMode {
+  TEXT_TO_VIDEO
+  IMAGE_TO_VIDEO
+  VIDEO_TO_VIDEO
+  REFERENCE_TO_VIDEO
+}
+
+enum TemplateStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum TemplateInputType {
+  TEXT
+  IMAGE
+  SELECT
+  NUMBER
+  TOGGLE
+  AUDIO
+}
+
 model Profile {
-  id        String   @id @default(uuid())
-  authUserId String  @unique
-  email     String
-  role      Role    @default(USER)
-  status    Status  @default(ACTIVE)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id         String   @id @default(uuid())
+  authUserId String   @unique
+  email      String
+  role       Role     @default(USER)
+  status     Status   @default(ACTIVE)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
   @@index([authUserId])
   @@index([email])
+}
+
+model ProviderModel {
+  id                  String              @id @default(uuid())
+  providerKey         String              @default("FAL")
+  displayName         String
+  modelId             String
+  mode                TemplateMode        @default(VIDEO_TO_VIDEO)
+  status              ProviderModelStatus @default(ACTIVE)
+  promptField         String              @default("prompt")
+  sourceVideoField    String?             @default("video_url")
+  sourceVideoIsArray  Boolean             @default(false)
+  negativePromptField String?
+  aspectRatioField    String?
+  durationField       String?
+  durationValueType   String              @default("number")
+  resolutionField     String?
+  aspectRatiosJson    Json?
+  durationsJson       Json?
+  resolutionsJson     Json?
+  extraParamsJson     Json?
+  docsUrl             String?
+  notes               String?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  @@unique([providerKey, modelId])
+  @@index([mode, status])
+}
+
+model Template {
+  id                 String            @id @default(uuid())
+  slug               String            @unique
+  category           String?
+  status             TemplateStatus    @default(DRAFT)
+  publishedVersionId String?           @unique
+  publishedVersion   TemplateVersion?  @relation("PublishedVersion", fields: [publishedVersionId], references: [id], onDelete: SetNull)
+  versions           TemplateVersion[] @relation("TemplateVersions")
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  @@index([status, createdAt])
+}
+
+model TemplateVersion {
+  id                   String          @id @default(uuid())
+  templateId           String
+  template             Template        @relation("TemplateVersions", fields: [templateId], references: [id], onDelete: Cascade)
+  versionNumber        Int
+  name                 String
+  description          String?
+  providerKey          String          @default("FAL")
+  modelId              String
+  mode                 TemplateMode    @default(VIDEO_TO_VIDEO)
+  sourceVideoUrl       String?
+  previewVideoUrl      String?
+  posterUrl            String?
+  aspectRatio          String          @default("9:16")
+  durationSeconds      Int             @default(10)
+  creditCost           Int             @default(10)
+  promptTemplate       String
+  negativePrompt       String?
+  settingsJson         Json?
+  inputSchemaJson      Json?
+  providerBindingsJson Json?
+  status               TemplateStatus  @default(DRAFT)
+  publishedAt          DateTime?
+  inputs               TemplateInput[]
+  publishedFor         Template?       @relation("PublishedVersion")
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  @@unique([templateId, versionNumber])
+  @@index([templateId, versionNumber])
+  @@index([status])
+}
+
+model TemplateInput {
+  id                String            @id @default(uuid())
+  templateVersionId String
+  templateVersion   TemplateVersion   @relation(fields: [templateVersionId], references: [id], onDelete: Cascade)
+  key               String
+  type              TemplateInputType
+  label             String
+  helpText          String?
+  required          Boolean           @default(true)
+  sortOrder         Int               @default(0)
+  configJson        Json?
+  mapsToJson        Json?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  @@unique([templateVersionId, key])
+  @@index([templateVersionId, sortOrder])
 }

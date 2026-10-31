@@ -28,7 +28,7 @@ async function bootstrap() {
   // CORS: only the exact WEB_ORIGIN, allow Authorization and Content-Type, no credentials.
   app.enableCors({
     origin: process.env.WEB_ORIGIN,
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Authorization", "Content-Type"],
     credentials: false,
     maxAge: 86400,

@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation"
 import { useEffect, useState } from "react"
 import {
   ArrowLeft,
+  Boxes,
   Film,
   LayoutDashboard,
   LogOut,
@@ -19,6 +20,7 @@ import { authClient } from "@/lib/auth-client"
 const adminNavItems = [
   { href: "/admin", label: "Dashboard", icon: LayoutDashboard, exact: true },
   { href: "/admin/templates", label: "Templates", icon: Film, exact: false },
+  { href: "/admin/models", label: "Models", icon: Boxes, exact: false },
   { href: "/admin/generations", label: "Generations", icon: Zap, exact: false },
   { href: "/admin/accounts", label: "Accounts", icon: Users, exact: false },
 ]

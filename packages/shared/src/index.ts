@@ -74,6 +74,63 @@ export interface TemplateSettings {
   [key: string]: any;
 }
 
+export type TemplateMode =
+  | "TEXT_TO_VIDEO"
+  | "IMAGE_TO_VIDEO"
+  | "VIDEO_TO_VIDEO"
+  | "REFERENCE_TO_VIDEO";
+
+export type ProviderModelStatus = "ACTIVE" | "INACTIVE";
+
+export interface ProviderModel {
+  id: string;
+  providerKey: string;
+  displayName: string;
+  modelId: string;
+  mode: TemplateMode;
+  status: ProviderModelStatus;
+  promptField: string;
+  sourceVideoField?: string | null;
+  sourceVideoIsArray: boolean;
+  negativePromptField?: string | null;
+  aspectRatioField?: string | null;
+  durationField?: string | null;
+  durationValueType: string;
+  resolutionField?: string | null;
+  aspectRatios: string[];
+  durations: Array<string | number>;
+  resolutions: string[];
+  extraParams?: Record<string, any> | null;
+  docsUrl?: string | null;
+  notes?: string | null;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+}
+
+export interface CreateProviderModelInput {
+  providerKey?: string;
+  displayName: string;
+  modelId: string;
+  mode?: TemplateMode;
+  status?: ProviderModelStatus;
+  promptField?: string;
+  sourceVideoField?: string | null;
+  sourceVideoIsArray?: boolean;
+  negativePromptField?: string | null;
+  aspectRatioField?: string | null;
+  durationField?: string | null;
+  durationValueType?: string;
+  resolutionField?: string | null;
+  aspectRatios?: string[];
+  durations?: Array<string | number>;
+  resolutions?: string[];
+  extraParams?: Record<string, any> | null;
+  docsUrl?: string | null;
+  notes?: string | null;
+}
+
+export type UpdateProviderModelInput = Partial<CreateProviderModelInput>;
+
 export interface CreateTemplateInput {
   name: string;
   slug?: string;
@@ -82,16 +139,19 @@ export interface CreateTemplateInput {
   category?: string;
   providerKey?: string;
   modelId?: string;
+  mode?: TemplateMode;
   aspectRatio?: string;
   durationSeconds?: number;
   creditCost: number;
   promptTemplate: string;
   negativePrompt?: string;
+  sourceVideoUrl?: string;
   previewVideoUrl?: string;
   posterUrl?: string;
   publishImmediately?: boolean;
   inputs?: TemplateInputConfig[];
   settingsJson?: TemplateSettings;
+  providerBindingsJson?: Record<string, any>;
 }
 
 export interface UpdateTemplateInput {
@@ -102,15 +162,19 @@ export interface UpdateTemplateInput {
   category?: string;
   providerKey?: string;
   modelId?: string;
+  mode?: TemplateMode;
   aspectRatio?: string;
   durationSeconds?: number;
   creditCost?: number;
   promptTemplate?: string;
   negativePrompt?: string;
+  sourceVideoUrl?: string;
   previewVideoUrl?: string;
   posterUrl?: string;
+  publishImmediately?: boolean;
   inputs?: TemplateInputConfig[];
   settingsJson?: TemplateSettings;
+  providerBindingsJson?: Record<string, any>;
 }
 
 export interface PublishTemplateInput {
@@ -127,6 +191,10 @@ export interface AdminTemplateVersion {
   previewAssetId?: string | null;
   providerKey: string;
   modelId: string;
+  mode: TemplateMode;
+  sourceVideoUrl?: string | null;
+  previewVideoUrl?: string | null;
+  posterUrl?: string | null;
   aspectRatio: string;
   durationSeconds: number;
   creditCost: number;
@@ -134,6 +202,7 @@ export interface AdminTemplateVersion {
   negativePrompt: string;
   settingsJson?: TemplateSettings | null;
   inputSchemaJson?: TemplateInputConfig[] | any;
+  providerBindingsJson?: Record<string, any> | null;
   inputs?: Array<{
     id?: string;
     key: string;
@@ -144,6 +213,8 @@ export interface AdminTemplateVersion {
     sortOrder: number;
     configJson?: any;
     mapsToJson?: any;
+    config?: any;
+    mapsTo?: any;
   }>;
   status: string;
   publishedAt?: string | Date | null;

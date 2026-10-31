@@ -1,0 +1,665 @@
+"use client"
+
+import { useEffect, useState, type FormEvent } from "react"
+import { Pencil, Plus, RefreshCw, X } from "lucide-react"
+import type {
+  CreateProviderModelInput,
+  ProviderModel,
+  TemplateMode,
+} from "@repo/shared"
+import { ApiError, api } from "@/lib/api"
+
+interface ModelFormState {
+  displayName: string
+  modelId: string
+  providerKey: string
+  mode: TemplateMode
+  status: "ACTIVE" | "INACTIVE"
+  promptField: string
+  sourceVideoField: string
+  sourceVideoIsArray: boolean
+  negativePromptField: string
+  aspectRatioField: string
+  durationField: string
+  durationValueType: string
+  resolutionField: string
+  aspectRatios: string
+  durations: string
+  resolutions: string
+  extraParams: string
+  docsUrl: string
+  notes: string
+}
+
+const EMPTY_FORM: ModelFormState = {
+  displayName: "",
+  modelId: "",
+  providerKey: "FAL",
+  mode: "VIDEO_TO_VIDEO",
+  status: "ACTIVE",
+  promptField: "prompt",
+  sourceVideoField: "video_url",
+  sourceVideoIsArray: false,
+  negativePromptField: "",
+  aspectRatioField: "",
+  durationField: "",
+  durationValueType: "number",
+  resolutionField: "",
+  aspectRatios: "",
+  durations: "",
+  resolutions: "",
+  extraParams: "",
+  docsUrl: "",
+  notes: "",
+}
+
+const MODES: TemplateMode[] = [
+  "VIDEO_TO_VIDEO",
+  "REFERENCE_TO_VIDEO",
+  "IMAGE_TO_VIDEO",
+  "TEXT_TO_VIDEO",
+]
+
+function splitList(value: string) {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function toFormState(model: ProviderModel): ModelFormState {
+  return {
+    displayName: model.displayName,
+    modelId: model.modelId,
+    providerKey: model.providerKey,
+    mode: model.mode,
+    status: model.status,
+    promptField: model.promptField,
+    sourceVideoField: model.sourceVideoField || "",
+    sourceVideoIsArray: model.sourceVideoIsArray,
+    negativePromptField: model.negativePromptField || "",
+    aspectRatioField: model.aspectRatioField || "",
+    durationField: model.durationField || "",
+    durationValueType: model.durationValueType,
+    resolutionField: model.resolutionField || "",
+    aspectRatios: model.aspectRatios.join(", "),
+    durations: model.durations.join(", "),
+    resolutions: model.resolutions.join(", "),
+    extraParams: model.extraParams
+      ? JSON.stringify(model.extraParams, null, 2)
+      : "",
+    docsUrl: model.docsUrl || "",
+    notes: model.notes || "",
+  }
+}
+
+export function ModelsManager() {
+  const [models, setModels] = useState<ProviderModel[]>([])
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [showForm, setShowForm] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [form, setForm] = useState<ModelFormState>(EMPTY_FORM)
+
+  const loadModels = async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      setModels(await api.admin.models.getAll())
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Could not load provider models.",
+      )
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void loadModels()
+  }, [])
+
+  const updateField = <K extends keyof ModelFormState>(
+    key: K,
+    value: ModelFormState[K],
+  ) => {
+    setForm((current) => ({ ...current, [key]: value }))
+  }
+
+  const openCreate = () => {
+    setEditingId(null)
+    setForm(EMPTY_FORM)
+    setFormError(null)
+    setShowForm(true)
+  }
+
+  const openEdit = (model: ProviderModel) => {
+    setEditingId(model.id)
+    setForm(toFormState(model))
+    setFormError(null)
+    setShowForm(true)
+  }
+
+  const closeForm = () => {
+    setShowForm(false)
+    setEditingId(null)
+    setForm(EMPTY_FORM)
+    setFormError(null)
+  }
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault()
+    setSaving(true)
+    setFormError(null)
+
+    try {
+      let extraParams: Record<string, unknown> | null = null
+      if (form.extraParams.trim()) {
+        const parsed: unknown = JSON.parse(form.extraParams)
+        if (
+          typeof parsed !== "object" ||
+          parsed === null ||
+          Array.isArray(parsed)
+        ) {
+          throw new Error("Extra params must be a JSON object.")
+        }
+        extraParams = parsed as Record<string, unknown>
+      }
+
+      const payload: CreateProviderModelInput = {
+        providerKey: form.providerKey.trim() || "FAL",
+        displayName: form.displayName.trim(),
+        modelId: form.modelId.trim(),
+        mode: form.mode,
+        status: form.status,
+        promptField: form.promptField.trim() || "prompt",
+        sourceVideoField: form.sourceVideoField.trim() || null,
+        sourceVideoIsArray: form.sourceVideoIsArray,
+        negativePromptField: form.negativePromptField.trim() || null,
+        aspectRatioField: form.aspectRatioField.trim() || null,
+        durationField: form.durationField.trim() || null,
+        durationValueType: form.durationValueType.trim() || "number",
+        resolutionField: form.resolutionField.trim() || null,
+        aspectRatios: splitList(form.aspectRatios),
+        durations: splitList(form.durations).map((value) =>
+          Number.isNaN(Number(value)) ? value : Number(value),
+        ),
+        resolutions: splitList(form.resolutions),
+        extraParams,
+        docsUrl: form.docsUrl.trim() || null,
+        notes: form.notes.trim() || null,
+      }
+
+      if (editingId) {
+        await api.admin.models.update(editingId, payload)
+      } else {
+        await api.admin.models.create(payload)
+      }
+
+      closeForm()
+      await loadModels()
+    } catch (err) {
+      setFormError(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Could not save provider model.",
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const toggleStatus = async (model: ProviderModel) => {
+    setError(null)
+    try {
+      const updated = await api.admin.models.update(model.id, {
+        status: model.status === "ACTIVE" ? "INACTIVE" : "ACTIVE",
+      })
+      setModels((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      )
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Could not update model status.",
+      )
+    }
+  }
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <span className="font-mono text-xs uppercase tracking-[0.24em] text-accent">
+            Provider Registry
+          </span>
+          <h1 className="mt-1 font-display text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+            Video Models
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm text-muted">
+            Register Fal models and describe how their request fields map to
+            template inputs. Only active models can be selected for templates.
+          </p>
+        </div>
+
+        <button
+          onClick={openCreate}
+          className="inline-flex items-center justify-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-black transition-colors hover:bg-accent-dim"
+        >
+          <Plus className="h-4 w-4" />
+          Add Model
+        </button>
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+          {error}
+        </div>
+      )}
+
+      {showForm && (
+        <form
+          onSubmit={handleSubmit}
+          className="rounded-2xl border border-line bg-surface p-6 sm:p-8"
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="font-display text-xl font-semibold text-foreground">
+                {editingId ? "Edit Model" : "Register Model"}
+              </h2>
+              <p className="mt-1 text-xs text-muted">
+                Fields describe the provider request; input mappings are
+                configured per template.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={closeForm}
+              className="rounded-full p-2 text-muted transition-colors hover:text-foreground"
+              aria-label="Close model form"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            <Field label="Display name">
+              <input
+                value={form.displayName}
+                onChange={(event) =>
+                  updateField("displayName", event.target.value)
+                }
+                required
+                placeholder="Kling O3 Pro - Video Edit"
+                className="input"
+              />
+            </Field>
+
+            <Field label="Model ID" className="lg:col-span-2">
+              <input
+                value={form.modelId}
+                onChange={(event) => updateField("modelId", event.target.value)}
+                required
+                placeholder="fal-ai/kling-video/o3/pro/video-to-video/edit"
+                className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field label="Provider key">
+              <input
+                value={form.providerKey}
+                onChange={(event) =>
+                  updateField("providerKey", event.target.value)
+                }
+                required
+                className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field label="Mode">
+              <select
+                value={form.mode}
+                onChange={(event) =>
+                  updateField("mode", event.target.value as TemplateMode)
+                }
+                className="input"
+              >
+                {MODES.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {mode}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            <Field label="Status">
+              <select
+                value={form.status}
+                onChange={(event) =>
+                  updateField(
+                    "status",
+                    event.target.value as "ACTIVE" | "INACTIVE",
+                  )
+                }
+                className="input"
+              >
+                <option value="ACTIVE">ACTIVE</option>
+                <option value="INACTIVE">INACTIVE</option>
+              </select>
+            </Field>
+
+            <Field label="Prompt field">
+              <input
+                value={form.promptField}
+                onChange={(event) =>
+                  updateField("promptField", event.target.value)
+                }
+                className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field label="Source video field">
+              <input
+                value={form.sourceVideoField}
+                onChange={(event) =>
+                  updateField("sourceVideoField", event.target.value)
+                }
+                placeholder="video_url"
+                className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field label="Source video is an array">
+              <label className="flex h-[42px] items-center gap-2 rounded-xl border border-line-strong bg-base px-4 text-sm text-muted">
+                <input
+                  type="checkbox"
+                  checked={form.sourceVideoIsArray}
+                  onChange={(event) =>
+                    updateField("sourceVideoIsArray", event.target.checked)
+                  }
+                  className="h-4 w-4 accent-[var(--color-accent)]"
+                />
+                Send as array
+              </label>
+            </Field>
+
+            <Field label="Negative prompt field">
+              <input
+                value={form.negativePromptField}
+                onChange={(event) =>
+                  updateField("negativePromptField", event.target.value)
+                }
+                placeholder="negative_prompt"
+                className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field label="Aspect ratio field">
+              <input
+                value={form.aspectRatioField}
+                onChange={(event) =>
+                  updateField("aspectRatioField", event.target.value)
+                }
+                placeholder="aspect_ratio"
+                className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field label="Duration field">
+              <input
+                value={form.durationField}
+                onChange={(event) =>
+                  updateField("durationField", event.target.value)
+                }
+                placeholder="duration"
+                className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field label="Duration value type">
+              <select
+                value={form.durationValueType}
+                onChange={(event) =>
+                  updateField("durationValueType", event.target.value)
+                }
+                className="input"
+              >
+                <option value="number">number</option>
+                <option value="string">string</option>
+              </select>
+            </Field>
+
+            <Field label="Resolution field">
+              <input
+                value={form.resolutionField}
+                onChange={(event) =>
+                  updateField("resolutionField", event.target.value)
+                }
+                placeholder="resolution"
+                className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field label="Aspect ratios">
+              <input
+                value={form.aspectRatios}
+                onChange={(event) =>
+                  updateField("aspectRatios", event.target.value)
+                }
+                placeholder="16:9, 9:16, 1:1"
+                className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field label="Durations">
+              <input
+                value={form.durations}
+                onChange={(event) =>
+                  updateField("durations", event.target.value)
+                }
+                placeholder="5, 10"
+                className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field label="Resolutions">
+              <input
+                value={form.resolutions}
+                onChange={(event) =>
+                  updateField("resolutions", event.target.value)
+                }
+                placeholder="720p, 1080p"
+                className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field label="Docs URL" className="lg:col-span-2">
+              <input
+                value={form.docsUrl}
+                onChange={(event) =>
+                  updateField("docsUrl", event.target.value)
+                }
+                placeholder="https://fal.ai/models/..."
+                className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field label="Notes" className="sm:col-span-2 lg:col-span-3">
+              <textarea
+                value={form.notes}
+                onChange={(event) => updateField("notes", event.target.value)}
+                rows={3}
+                className="input min-h-24 py-3"
+              />
+            </Field>
+
+            <Field
+              label="Extra params (JSON)"
+              className="sm:col-span-2 lg:col-span-3"
+            >
+              <textarea
+                value={form.extraParams}
+                onChange={(event) =>
+                  updateField("extraParams", event.target.value)
+                }
+                rows={4}
+                placeholder='{ "strength": 0.85 }'
+                className="input min-h-28 py-3 font-mono text-xs"
+              />
+            </Field>
+          </div>
+
+          {formError && (
+            <p className="mt-4 text-xs text-red-400">{formError}</p>
+          )}
+
+          <div className="mt-6 flex items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={closeForm}
+              className="rounded-full border border-line-strong px-5 py-2.5 text-sm font-medium text-muted transition-colors hover:text-foreground"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-full bg-accent px-6 py-2.5 text-sm font-semibold text-black transition-colors hover:bg-accent-dim disabled:opacity-50"
+            >
+              {saving ? "Saving..." : editingId ? "Save Model" : "Add Model"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+        <div className="flex items-center justify-between border-b border-line px-5 py-4">
+          <p className="font-mono text-xs uppercase tracking-wider text-muted">
+            {models.length} registered {models.length === 1 ? "model" : "models"}
+          </p>
+          <button
+            onClick={() => void loadModels()}
+            className="inline-flex items-center gap-2 text-xs text-muted transition-colors hover:text-foreground"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+        </div>
+
+        {loading ? (
+          <p className="px-5 py-10 text-sm text-muted">Loading models...</p>
+        ) : models.length === 0 ? (
+          <div className="px-5 py-12 text-center">
+            <p className="font-display text-base font-semibold text-foreground">
+              No provider models yet
+            </p>
+            <p className="mt-1 text-sm text-muted">
+              Add a model or run the API seed script.
+            </p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-line text-left">
+              <thead className="bg-surface-2/60 font-mono text-[11px] uppercase tracking-wider text-muted">
+                <tr>
+                  <th className="px-5 py-3">Model</th>
+                  <th className="px-5 py-3">Mode</th>
+                  <th className="px-5 py-3">Video field</th>
+                  <th className="px-5 py-3">Options</th>
+                  <th className="px-5 py-3">Status</th>
+                  <th className="px-5 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line text-sm">
+                {models.map((model) => (
+                  <tr
+                    key={model.id}
+                    className="transition-colors hover:bg-surface-2/40"
+                  >
+                    <td className="px-5 py-4">
+                      <p className="font-display font-semibold text-foreground">
+                        {model.displayName}
+                      </p>
+                      <p className="mt-0.5 max-w-md truncate font-mono text-[11px] text-faint">
+                        {model.modelId}
+                      </p>
+                    </td>
+                    <td className="px-5 py-4 font-mono text-[11px] text-muted">
+                      {model.mode}
+                    </td>
+                    <td className="px-5 py-4 font-mono text-xs text-muted">
+                      {model.sourceVideoField || "-"}
+                      {model.sourceVideoIsArray ? "[]" : ""}
+                    </td>
+                    <td className="px-5 py-4">
+                      <div className="flex flex-wrap gap-1">
+                        {model.aspectRatios.length > 0 && (
+                          <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-muted">
+                            {model.aspectRatios.join(" / ")}
+                          </span>
+                        )}
+                        {model.resolutions.length > 0 && (
+                          <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-muted">
+                            {model.resolutions.join(" / ")}
+                          </span>
+                        )}
+                        {model.durations.length > 0 && (
+                          <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-muted">
+                            {model.durations.join(" / ")}s
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-5 py-4">
+                      <button
+                        onClick={() => void toggleStatus(model)}
+                        className={`rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider transition-colors ${
+                          model.status === "ACTIVE"
+                            ? "border-accent/30 bg-accent/10 text-accent"
+                            : "border-line bg-surface-2 text-faint"
+                        }`}
+                      >
+                        {model.status}
+                      </button>
+                    </td>
+                    <td className="px-5 py-4 text-right">
+                      <button
+                        onClick={() => openEdit(model)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:border-line-strong hover:text-foreground"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        Edit
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function Field({
+  label,
+  className,
+  children,
+}: {
+  label: string
+  className?: string
+  children: React.ReactNode
+}) {
+  return (
+    <label className={`flex flex-col gap-2 ${className || ""}`}>
+      <span className="font-display text-[11px] font-semibold uppercase tracking-wider text-muted">
+        {label}
+      </span>
+      {children}
+    </label>
+  )
+}
