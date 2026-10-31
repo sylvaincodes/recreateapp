@@ -59,12 +59,25 @@ export const authClient = createAuthClient(
   { fetchOptions: { credentials: "include" } } as any
 ) as unknown as AuthClientShape;
 
+const TOKEN_TIMEOUT_MS = 10_000;
+
 export async function getToken(): Promise<string | null> {
-  const result = await authClient.token();
-  if (!result) return null;
-  const { data, error } = result;
-  if (error || !data?.token) {
+  try {
+    const result = await Promise.race([
+      authClient.token(),
+      new Promise<null>((resolve) => {
+        setTimeout(() => resolve(null), TOKEN_TIMEOUT_MS);
+      }),
+    ]);
+
+    if (!result) return null;
+
+    const { data, error } = result;
+    if (error || !data?.token) {
+      return null;
+    }
+    return data.token;
+  } catch {
     return null;
   }
-  return data.token;
 }

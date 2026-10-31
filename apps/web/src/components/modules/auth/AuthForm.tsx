@@ -3,19 +3,13 @@
 import { api } from "@/lib/api"
 import { authClient } from "@/lib/auth-client"
 import {
-  signupSchema,
-  signinSchema,
-  validateName,
-  validateEmail,
-  validatePassword,
-  validateConfirmPassword,
-  mapZodErrorsToFieldErrors,
   AUTH_ERROR_MESSAGES,
-  PASSWORD_REQUIREMENTS,
+  mapZodErrorsToFieldErrors,
+  signinSchema,
+  signupSchema
 } from "@/lib/auth/index"
 import { usePathname, useRouter } from "next/navigation"
 import { useCallback, useState } from "react"
-import Link from "next/link"
 
 type Mode = "signin" | "signup"
 
@@ -59,8 +53,8 @@ export function AuthForm({
 
   const resolvedNext = useCallback(
     () => {
-      const next = nextProp || (pathname.includes("/admin") ? "/admin" : "/")
-      return isSafeNext(next, origin) ? next : "/"
+      const next = nextProp || (pathname.includes("/admin") ? "/admin" : "/dashboard")
+      return isSafeNext(next, origin) ? next : "/dashboard"
     },
     [nextProp, pathname, origin],
   )
@@ -102,6 +96,16 @@ export function AuthForm({
     }
   }
 
+  const finishSignIn = async () => {
+    const profile = await api.admin.me()
+    const destination = resolvedNext()
+    if (destination === "/admin" && profile.role !== "ADMIN") {
+      setError("This account does not have admin access.")
+      return
+    }
+    router.push(destination)
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
@@ -139,8 +143,7 @@ export function AuthForm({
           return
         }
 
-        await api.admin.me()
-        router.push(resolvedNext())
+        await finishSignIn()
         return
       }
 
@@ -164,8 +167,7 @@ export function AuthForm({
         return
       }
 
-      await api.admin.me()
-      router.push(resolvedNext())
+      await finishSignIn()
     } catch {
       setError("Invalid email or password")
     } finally {
@@ -190,8 +192,7 @@ export function AuthForm({
         return
       }
 
-      await api.admin.me()
-      router.push(resolvedNext())
+      await finishSignIn()
     } catch {
       setError("Invalid verification code. Please try again.")
     } finally {
@@ -519,14 +520,14 @@ export function AuthForm({
             >
               {mode === "signup" ? "Already have an account? Sign in" : "Don't have an account? Sign up"}
             </button>
-            {mode === "signin" && (
+            {/* {mode === "signin" && (
               <button
                 onClick={handleSignOut}
                 className="text-xs text-muted hover:text-red-400 transition-colors"
               >
                 Sign out
               </button>
-            )}
+            )} */}
           </div>
         </>
       )}

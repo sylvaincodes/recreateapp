@@ -1,16 +1,8 @@
 export const dynamic = 'force-dynamic'
 
 import { AuthForm } from "@/components/modules/auth";
-import { getSession } from "@/lib/auth";
-import { redirect } from "next/navigation";
 
-export default async function AdminLoginPage() {
-  const session = await getSession();
-
-  if (session) {
-    redirect("/admin");
-  }
-
+export default function AdminLoginPage() {
   return (
     <main className="flex min-h-screen items-center justify-center bg-base px-6 py-12">
       <div className="w-full max-w-md rounded-3xl border border-line bg-surface p-8 sm:p-10 shadow-[0_20px_80px_-20px_rgba(0,0,0,0.8)]">

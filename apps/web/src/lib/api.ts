@@ -7,6 +7,43 @@ import type {
 import { getToken } from "./auth-client"
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api/v1"
+const REQUEST_TIMEOUT_MS = 15_000
+
+export interface Me {
+  id: string
+  email: string
+  name?: string | null
+  role: string
+  status: string
+}
+
+export class ApiError extends Error {
+  status: number
+
+  constructor(status: number) {
+    super(`API error: ${status}`)
+    this.name = "ApiError"
+    this.status = status
+  }
+}
+
+async function fetchWithTimeout(
+  input: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  try {
+    return await fetch(input, {
+      ...init,
+      signal: init.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+  } catch (error) {
+    const name = (error as { name?: string } | null)?.name
+    if (name === "TimeoutError" || name === "AbortError") {
+      throw new ApiError(408)
+    }
+    throw new ApiError(0)
+  }
+}
 
 export async function apiRequest<T>(
   endpoint: string,
@@ -14,7 +51,7 @@ export async function apiRequest<T>(
 ): Promise<T> {
   const token = await getToken()
 
-  const res = await fetch(`${API_BASE}${endpoint}`, {
+  const res = await fetchWithTimeout(`${API_BASE}${endpoint}`, {
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -24,7 +61,7 @@ export async function apiRequest<T>(
   })
 
   if (!res.ok) {
-    throw new Error(`API error: ${res.status}`)
+    throw new ApiError(res.status)
   }
 
   return res.json()
@@ -53,7 +90,7 @@ export async function apiRequestWithCache<T>(
 ): Promise<T> {
   const token = await getCachedToken()
 
-  const res = await fetch(`${API_BASE}${endpoint}`, {
+  const res = await fetchWithTimeout(`${API_BASE}${endpoint}`, {
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -67,7 +104,7 @@ export async function apiRequestWithCache<T>(
     const freshToken = await getToken()
     cachedToken = freshToken
     if (freshToken) {
-      const res2 = await fetch(`${API_BASE}${endpoint}`, {
+      const res2 = await fetchWithTimeout(`${API_BASE}${endpoint}`, {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${freshToken}`,
@@ -76,21 +113,26 @@ export async function apiRequestWithCache<T>(
         ...options,
       })
       if (!res2.ok) {
-        throw new Error(`API error: ${res2.status}`)
+        throw new ApiError(res2.status)
       }
       return res2.json()
     }
-    throw new Error(`API error: ${res.status}`)
+    throw new ApiError(res.status)
   }
 
   if (!res.ok) {
-    throw new Error(`API error: ${res.status}`)
+    throw new ApiError(res.status)
   }
 
   return res.json()
 }
 
+function getMe() {
+  return apiRequestWithCache<Me>("/users/me")
+}
+
 export const api = {
+  me: getMe,
   signOut: () => {
     clearCachedToken()
     return Promise.resolve({ ok: true })
@@ -131,10 +173,7 @@ export const api = {
     accounts: {
       getAll: () => apiRequestWithCache<AdminUser[]>("/admin/accounts"),
     },
-    me: () =>
-      apiRequestWithCache<{ id: string; email: string; role: string; status: string }>(
-        "/users/me",
-      ),
+    me: getMe,
   },
   templates: {
     getAll: () => apiRequestWithCache<any[]>("/templates"),
