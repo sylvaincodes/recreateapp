@@ -5,7 +5,9 @@
 // on cross-origin requests (web on :3000, Managed Better Auth on *.neon.tech).
 // Without this, `authClient.token()` returns `data.token` as `undefined`.
 //
-// Docs: https://neon.com/docs/auth/guides/plugins/jwt
+// Docs:
+//   Neon Auth JWT: https://neon.com/docs/auth/guides/plugins/jwt
+//   Better Auth client: https://better-auth.com/docs/concepts/client
 import { createAuthClient } from "@neondatabase/auth";
 
 const NEON_AUTH_BASE_URL = process.env.NEXT_PUBLIC_NEON_AUTH_BASE_URL;
@@ -14,13 +16,48 @@ if (!NEON_AUTH_BASE_URL) {
   throw new Error("NEXT_PUBLIC_NEON_AUTH_BASE_URL must be set");
 }
 
-// Cast to any to avoid deep type recursion in @neondatabase/auth React adapter types.
+// Cast to a structural type covering the methods we actually use. This avoids
+// deep type recursion in @neondatabase/auth React adapter types.
+type AuthClientShape = {
+  token(): Promise<{ data?: { token?: string }; error?: unknown } | null>;
+  signIn: {
+    email: (data: {
+      email: string;
+      password: string;
+      callbackURL?: string;
+    }) => Promise<{
+      data?: { user?: { emailVerified?: boolean }; requiresEmailVerification?: boolean };
+      error?: { message?: string; status?: number };
+    }>;
+    social: (data: {
+      provider: string;
+      callbackURL?: string;
+    }) => Promise<{ data?: unknown; error?: unknown }>;
+  };
+  signUp: {
+    email: (data: {
+      email: string;
+      password: string;
+      name?: string;
+      callbackURL?: string;
+    }) => Promise<{
+      data?: { user?: { emailVerified?: boolean }; requiresEmailVerification?: boolean };
+      error?: { message?: string; status?: number };
+    }>;
+  };
+  signOut: () => Promise<{ data?: unknown; error?: unknown }>;
+  emailOtp: {
+    sendVerificationOtp: (data: {
+      email: string;
+      type: string;
+    }) => Promise<{ data?: unknown; error?: unknown }>;
+  };
+};
+
 export const authClient = createAuthClient(
   NEON_AUTH_BASE_URL,
   { fetchOptions: { credentials: "include" } } as any
-) as {
-  token(): Promise<{ data?: { token?: string }; error?: unknown } | null>;
-};
+) as unknown as AuthClientShape;
 
 export async function getToken(): Promise<string | null> {
   const result = await authClient.token();

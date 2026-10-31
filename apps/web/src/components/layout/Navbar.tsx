@@ -4,6 +4,8 @@ import Link from "next/link"
 import { useState } from "react"
 import { Menu, LogOut } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { authClient } from "@/lib/auth-client"
+import { api } from "@/lib/api"
 
 type Session = {
   user: { id: string; email: string; name?: string | null; role?: string } | null
@@ -31,17 +33,11 @@ export function Navbar({
   const isAdmin = !!session
 
   const handleSignOut = async () => {
-    try {
-      await fetch("/api/auth/sign-out", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-      })
-    } catch {
-      // ignore
-    }
+    await authClient.signOut()
+    api.signOut()
     setOpen(false)
     if (typeof window !== "undefined") {
-      window.location.href = "/admin/login"
+      window.location.href = "/"
     }
   }
 
@@ -99,7 +95,7 @@ export function Navbar({
                 </Link>
               ))}
               <div className="flex items-center gap-3">
-                <Link href="/sign-in">
+                <Link href="/auth/signin">
                   <Button variant="outline" size="sm" className="h-9 px-3">
                     Sign in
                   </Button>
@@ -150,7 +146,7 @@ export function Navbar({
               </div>
             ) : (
               <div className="flex flex-col gap-2 px-3 py-2 rounded-lg border border-line/50">
-                <Link href="/sign-in" className="text-sm text-muted hover:text-accent transition-colors">
+                <Link href="/auth/signin" className="text-sm text-muted hover:text-accent transition-colors">
                   Sign in
                 </Link>
                 <Button className="w-full">Start free</Button>

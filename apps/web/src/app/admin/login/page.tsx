@@ -1,6 +1,8 @@
-import { redirect } from "next/navigation";
+export const dynamic = 'force-dynamic'
+
+import { AuthForm } from "@/components/modules/auth";
 import { getSession } from "@/lib/auth";
-import { LoginForm } from "@/components/modules/admin";
+import { redirect } from "next/navigation";
 
 export default async function AdminLoginPage() {
   const session = await getSession();
@@ -32,7 +34,7 @@ export default async function AdminLoginPage() {
           Sign in to access the admin panel.
         </p>
 
-        <LoginForm />
+        <AuthForm mode="signin" next="/admin" />
 
         <a
           href="/"

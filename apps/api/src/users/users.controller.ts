@@ -2,13 +2,13 @@
 import {
   Controller,
   Get,
-  UseGuards,
   Request,
+  UseGuards,
 } from "@nestjs/common";
 import { AuthGuard } from "../auth/auth.guard.js";
 import { UsersService } from "./users.service.js";
 
-@Controller("v1")
+@Controller("users")
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 

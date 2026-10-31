@@ -1,13 +1,43 @@
-import { redirect } from "next/navigation";
-import { getSession } from "@/lib/auth";
-import { TemplateForm } from "@/components/modules/admin";
+"use client"
 
-export default async function AdminNewTemplatePage() {
-  const session = await getSession();
+import { api } from "@/lib/api"
+import { useRouter } from "next/navigation"
+import { useEffect, useState } from "react"
+import { TemplateForm } from "@/components/modules/admin"
 
-  if (!session) {
-    redirect("/admin/login");
+export default function AdminNewTemplatePage() {
+  const router = useRouter()
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null)
+
+  useEffect(() => {
+    api.admin.me()
+      .then((profile) => {
+        if (profile.role === "ADMIN") {
+          setIsAuthenticated(true)
+        } else {
+          router.push("/admin/login")
+        }
+      })
+      .catch(() => {
+        router.push("/admin/login")
+      })
+  }, [])
+
+  if (isAuthenticated === null) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-base">
+        <div className="text-center">
+          <h2 className="font-display text-xl font-semibold tracking-tight text-foreground">
+            Loading…
+          </h2>
+        </div>
+      </div>
+    )
   }
 
-  return <TemplateForm mode="create" session={session} />;
+  if (!isAuthenticated) {
+    return null
+  }
+
+  return <TemplateForm mode="create" session={null} />
 }

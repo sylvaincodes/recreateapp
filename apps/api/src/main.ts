@@ -1,16 +1,28 @@
 // src/main.ts
+import { Logger } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { ValidationPipe } from "@nestjs/common";
 import { AppModule } from "./app.module.js";
-import { validateEnv } from "./config/env.validation.js";
 import { PrismaService } from "./prisma/prisma.service.js";
 
-// Validate env before bootstrapping. Fails fast with clear message.
-validateEnv();
+const logger = new Logger("HTTP");
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     logger: process.env.NODE_ENV === "production" ? ["error", "warn", "log"] : ["error", "warn", "log", "debug"],
+  });
+
+
+  app.setGlobalPrefix('api/v1');
+
+  // HTTP request logger
+  app.use((req: any, res: any, next: any) => {
+    const start = Date.now();
+    res.on("finish", () => {
+      const duration = Date.now() - start;
+      logger.log(`${req.method} ${req.originalUrl} ${res.statusCode} - ${duration}ms`);
+    });
+    next();
   });
 
   // CORS: only the exact WEB_ORIGIN, allow Authorization and Content-Type, no credentials.
