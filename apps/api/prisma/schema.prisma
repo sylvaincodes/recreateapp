@@ -1,0 +1,39 @@
+// prisma/schema.prisma
+// Single M1 model: Profile.
+// Auth (users, sessions, passwords, social login) is owned by Neon Auth (Managed Better Auth).
+// This schema only tracks application-level roles and status per authenticated user.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  USER
+  TEMPLATE_EDITOR
+  MODERATOR
+  SUPPORT
+  ADMIN
+}
+
+enum Status {
+  ACTIVE
+  SUSPENDED
+  BANNED
+}
+
+model Profile {
+  id        String   @id @default(uuid())
+  authUserId String  @unique
+  email     String
+  role      Role    @default(USER)
+  status    Status  @default(ACTIVE)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([authUserId])
+  @@index([email])
+}

@@ -1,19 +1,13 @@
-import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
-import { AppController } from './app.controller.js';
-import { AppService } from './app.service.js';
-import { join } from 'path';
-
+// src/app.module.ts
+import { Module } from "@nestjs/common";
+import { PrismaModule } from "./prisma/prisma.module.js";
+import { AuthModule } from "./auth/auth.module.js";
+import { UsersModule } from "./users/users.module.js";
+import { HealthController } from "./health/health.controller.js";
 
 @Module({
-  imports: [
-    ConfigModule.forRoot({
-      isGlobal: true,
-      envFilePath: join(process.cwd(), '../../.env'),
-    }),
-  ],
-  controllers: [AppController],
-  providers: [AppService],
-
+  imports: [PrismaModule, AuthModule, UsersModule],
+  controllers: [HealthController],
+  providers: [],
 })
 export class AppModule {}

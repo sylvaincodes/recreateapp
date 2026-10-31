@@ -4,16 +4,20 @@ import type {
   AdminGeneration,
   AdminUser,
 } from "@repo/shared"
+import { getToken } from "./auth-client"
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api"
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000"
 
 export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {},
 ): Promise<T> {
+  const token = await getToken()
+
   const res = await fetch(`${API_BASE}${endpoint}`, {
     headers: {
       "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...options.headers,
     },
     ...options,
@@ -44,65 +48,66 @@ export const api = {
     session: () => apiRequest<{ user: any }>("/auth/session"),
   },
   admin: {
-    stats: () => apiRequest<AdminStats>("/api/admin/stats"),
+    stats: () => apiRequest<AdminStats>("/v1/admin/stats"),
     templates: {
-      getAll: () => apiRequest<AdminTemplate[]>("/api/admin/templates"),
+      getAll: () => apiRequest<AdminTemplate[]>("/v1/admin/templates"),
       getById: (id: string) =>
-        apiRequest<AdminTemplate>(`/api/admin/templates/${id}`),
+        apiRequest<AdminTemplate>(`/v1/admin/templates/${id}`),
       create: (data: any) =>
-        apiRequest<AdminTemplate>("/api/admin/templates", {
+        apiRequest<AdminTemplate>("/v1/admin/templates", {
           method: "POST",
           body: JSON.stringify(data),
         }),
       update: (id: string, data: any) =>
-        apiRequest<AdminTemplate>(`/api/admin/templates/${id}`, {
+        apiRequest<AdminTemplate>(`/v1/admin/templates/${id}`, {
           method: "PUT",
           body: JSON.stringify(data),
         }),
       publish: (id: string) =>
-        apiRequest<{ ok: boolean }>(`/api/admin/templates/${id}/publish`, {
+        apiRequest<{ ok: boolean }>(`/v1/admin/templates/${id}/publish`, {
           method: "POST",
           body: JSON.stringify({ versionNumber: 1 }),
         }),
       unpublish: (id: string) =>
-        apiRequest<{ ok: boolean }>(`/api/admin/templates/${id}/unpublish`, {
+        apiRequest<{ ok: boolean }>(`/v1/admin/templates/${id}/unpublish`, {
           method: "POST",
         }),
       delete: (id: string) =>
-        apiRequest<{ ok: boolean }>(`/api/admin/templates/${id}`, {
+        apiRequest<{ ok: boolean }>(`/v1/admin/templates/${id}`, {
           method: "DELETE",
         }),
     },
     generations: {
-      getAll: () => apiRequest<AdminGeneration[]>("/api/admin/generations"),
+      getAll: () => apiRequest<AdminGeneration[]>("/v1/admin/generations"),
     },
     accounts: {
-      getAll: () => apiRequest<AdminUser[]>("/api/admin/accounts"),
+      getAll: () => apiRequest<AdminUser[]>("/v1/admin/accounts"),
     },
+    me: () => apiRequest<{ id: string; email: string; role: string; status: string }>("/v1/me"),
   },
   templates: {
-    getAll: () => apiRequest<any[]>("/templates"),
-    getBySlug: (slug: string) => apiRequest<any>(`/templates/${slug}`),
+    getAll: () => apiRequest<any[]>("/v1/templates"),
+    getBySlug: (slug: string) => apiRequest<any>(`/v1/templates/${slug}`),
   },
   generations: {
     create: (data: any) =>
-      apiRequest<any>("/generations", {
+      apiRequest<any>("/v1/generations", {
         method: "POST",
         body: JSON.stringify(data),
       }),
-    getAll: () => apiRequest<any[]>("/generations"),
-    getById: (id: string) => apiRequest<any>(`/generations/${id}`),
+    getAll: () => apiRequest<any[]>("/v1/generations"),
+    getById: (id: string) => apiRequest<any>(`/v1/generations/${id}`),
   },
   uploads: {
     presign: (data: any) =>
-      apiRequest<any>("/uploads/presign", {
+      apiRequest<any>("/v1/uploads/presign", {
         method: "POST",
         body: JSON.stringify(data),
       }),
     complete: (id: string) =>
-      apiRequest<any>(`/uploads/${id}/complete`, { method: "POST" }),
+      apiRequest<any>(`/v1/uploads/${id}/complete`, { method: "POST" }),
   },
   credits: {
-    getBalance: () => apiRequest<{ balance: number }>("/credits/balance"),
+    getBalance: () => apiRequest<{ balance: number }>("/v1/credits/balance"),
   },
 }
