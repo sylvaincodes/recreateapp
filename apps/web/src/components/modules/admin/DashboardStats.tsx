@@ -1,14 +1,14 @@
 "use client"
 
 import Link from "next/link"
-import type { AdminStats } from "@repo/shared"
+import type { AdminSession, AdminStats } from "@repo/shared"
 
 interface DashboardStatsProps {
-  session: any
+  session: AdminSession | null
   stats: AdminStats
 }
 
-export function DashboardStats({ session, stats }: DashboardStatsProps) {
+export function DashboardStats({ stats }: DashboardStatsProps) {
   const {
     users = 0,
     templates = 0,

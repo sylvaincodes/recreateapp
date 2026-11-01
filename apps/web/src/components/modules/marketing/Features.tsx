@@ -1,7 +1,5 @@
 "use client"
 
-import Link from "next/link"
-
 const features = [
   {
     id: "template-recreation",

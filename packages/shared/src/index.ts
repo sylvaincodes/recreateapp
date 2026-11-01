@@ -1,10 +1,12 @@
 import { z } from 'zod';
 
-// 1. Define allowed input types for your video templates
-export const inputTypeEnum = z.enum(['IMAGE', 'TEXT', 'SELECT', 'NUMBER', 'TOGGLE']);
+// ============================================================================
+// Template Input (shared between web and API)
+// ============================================================================
+
+export const inputTypeEnum = z.enum(['TEXT', 'IMAGE', 'SELECT', 'NUMBER', 'TOGGLE']);
 export type InputType = z.infer<typeof inputTypeEnum>;
 
-// 2. Schema for a single template input defined by the admin
 export const templateInputSchema = z.object({
   key: z.string().min(1, "Key identifier is required (e.g., 'character_1')"),
   type: inputTypeEnum,
@@ -12,57 +14,228 @@ export const templateInputSchema = z.object({
   helpText: z.string().optional(),
   required: z.boolean().default(true),
   sortOrder: z.number().default(0),
-  config: z.record(z.any()).optional(), // For dropdown choices, max lengths, etc.
-  mapsTo: z.object({
-    kind: z.enum(['prompt_text', 'reference_image', 'start_frame']),
-    slot: z.number().optional(),
-    promptHint: z.string().optional(),
-  }).optional(),
+  config: z.record(z.any()).optional(),
+  mapsTo: z.enum(['prompt_text', 'reference_image', 'start_frame', 'end_frame', 'model_param']),
+  slot: z.number().optional(),
+  promptHint: z.string().optional(),
+});
+
+export const generateVideoRequestSchema = z.object({
+  templateId: z.string().uuid("Invalid template ID format"),
+  inputValues: z.record(z.string(), z.any()),
 });
 
 export type TemplateInputDto = z.infer<typeof templateInputSchema>;
-
-// 3. Schema for validating user-submitted generation inputs against a template
-export const generateVideoRequestSchema = z.object({
-  templateId: z.string().uuid("Invalid template ID format"),
-  inputValues: z.record(z.string(), z.any()), // Dynamic key-value pairs provided by the user
-});
-
 export type GenerateVideoRequestDto = z.infer<typeof generateVideoRequestSchema>;
 
-// Admin API response types
-export type TemplateInputType = "image" | "text" | "select" | "number" | "toggle" | "audio";
+// ============================================================================
+// Template CRUD schemas (shared between web and API)
+// ============================================================================
 
-export type TemplateMapsToKind =
-  | "prompt_text"
-  | "reference_image"
-  | "start_frame"
-  | "parameter"
-  | "conditional_prompt_fragment";
+export const createTemplateSchema = z.object({
+  name: z.string().min(1, "Template name is required"),
+  slug: z.string().min(1, "Slug is required"),
+  description: z.string().optional(),
+  categoryId: z.string().optional(),
+  providerKey: z.string().min(1, "Provider key is required"),
+  modelId: z.string().uuid("Invalid model ID format"),
+  aspectRatio: z.string().min(1, "Aspect ratio is required"),
+  durationSeconds: z.number().int().positive("Duration must be positive"),
+  resolution: z.string().min(1).optional(),
+  creditTier: z.string().min(1, "Credit tier is required"),
+  creditCost: z.number().int().nonnegative().optional(),
+  creditCostOverride: z.number().int().nonnegative().optional(),
+  accessLevel: z.enum(["FREE", "PAID"]).optional(),
+  promptTemplate: z.string().min(1, "Prompt template is required"),
+  negativePrompt: z.string().optional(),
+  previewAssetId: z.string().optional(),
+  posterAssetId: z.string().optional(),
+  createdBy: z.string().optional(),
+  estimatedProviderCostMicros: z.number().int().nonnegative().optional(),
+  publishImmediately: z.boolean().default(false),
+  inputs: z.array(templateInputSchema),
+});
 
-export interface TemplateInputConfig {
+export const updateTemplateSchema = createTemplateSchema.partial();
+
+export const publishTemplateSchema = z.object({
+  versionNumber: z.number().int().positive().optional(),
+});
+
+export type CreateTemplateInput = z.infer<typeof createTemplateSchema>;
+export type UpdateTemplateInput = z.infer<typeof updateTemplateSchema>;
+export type PublishTemplateInput = z.infer<typeof publishTemplateSchema>;
+
+// ============================================================================
+// Model preset schemas
+// ============================================================================
+
+export const createModelSchema = z.object({
+  providerKey: z.string().min(1, "Provider key is required"),
+  modelId: z.string().min(1, "Model ID is required"),
+  displayName: z.string().min(1, "Display name is required"),
+  capabilities: z.record(z.any()).optional(),
+  isActive: z.boolean().default(true),
+});
+
+export const updateModelSchema = createModelSchema.partial();
+export type CreateModelInput = z.infer<typeof createModelSchema>;
+export type UpdateModelInput = z.infer<typeof updateModelSchema>;
+
+// ============================================================================
+// Price schemas
+// ============================================================================
+
+export const createPriceSchema = z.object({
+  modelId: z.string().uuid("Invalid model ID format"),
+  effectiveFrom: z.string().datetime("Invalid date format"),
+  resolution: z.string().min(1, "Resolution is required"),
+  audio: z.boolean().default(false),
+  pricePerMicros: z.number().int().nonnegative("Price per micros must be non-negative"),
+});
+
+export const updatePriceSchema = z.object({
+  effectiveFrom: z.string().datetime("Invalid date format").optional(),
+  resolution: z.string().min(1, "Resolution is required").optional(),
+  audio: z.boolean().optional(),
+  pricePerMicros: z.number().int().nonnegative("Price per micros must be non-negative").optional(),
+});
+
+export type CreatePriceInput = z.infer<typeof createPriceSchema>;
+export type UpdatePriceInput = z.infer<typeof updatePriceSchema>;
+
+// ============================================================================
+// Category schemas
+// ============================================================================
+
+export const createCategorySchema = z.object({
+  slug: z.string().min(1, "Slug is required"),
+  name: z.string().min(1, "Name is required"),
+  sortOrder: z.number().int().default(0),
+});
+
+export const updateCategorySchema = createCategorySchema.partial();
+export type CreateCategoryInput = z.infer<typeof createCategorySchema>;
+export type UpdateCategoryInput = z.infer<typeof updateCategorySchema>;
+
+// ============================================================================
+// Credit tier schemas
+// ============================================================================
+
+export const createCreditTierSchema = z.object({
+  name: z.string().min(1, "Name is required"),
+  credits: z.number().int().positive("Credits must be positive"),
+});
+
+export const updateCreditTierSchema = createCreditTierSchema.partial();
+export type CreateCreditTierInput = z.infer<typeof createCreditTierSchema>;
+export type UpdateCreditTierInput = z.infer<typeof updateCreditTierSchema>;
+
+// ============================================================================
+// Upload schemas
+// ============================================================================
+
+export const uploadKindSchema = z.enum([
+  "source_video",
+  "preview_video",
+  "poster",
+]);
+export type UploadKind = z.infer<typeof uploadKindSchema>;
+
+export const allowedUploadContentTypes = [
+  "video/mp4",
+  "video/quicktime",
+  "video/webm",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/avif",
+] as const;
+
+export const uploadPresignSchema = z.object({
+  fileName: z.string().trim().min(1).max(255),
+  contentType: z.enum(allowedUploadContentTypes),
+  kind: uploadKindSchema,
+  size: z
+    .number()
+    .int()
+    .positive()
+    .max(250 * 1024 * 1024)
+    .optional(),
+});
+
+export const uploadCompleteSchema = z.object({
+  key: z.string().trim().min(1).max(1024),
+});
+
+export type UploadPresignInput = z.infer<typeof uploadPresignSchema>;
+export type UploadCompleteInput = z.infer<typeof uploadCompleteSchema>;
+
+export interface UploadPresignResult {
   key: string;
-  type: TemplateInputType;
-  label: string;
-  help_text?: string;
-  required: boolean;
-  sort_order: number;
-  config?: {
-    options?: string[];
-    min?: number;
-    max?: number;
-    step?: number;
-    defaultValue?: any;
-    [key: string]: any;
-  };
-  maps_to: {
-    kind: TemplateMapsToKind;
-    slot?: number;
-    prompt_hint?: string;
-    parameter_key?: string;
-    fragment?: string;
-  };
+  uploadUrl: string;
+  publicUrl: string;
+  expiresIn: number;
 }
+
+export interface UploadCompleteResult {
+  assetId: string;
+  key: string;
+  publicUrl: string;
+  size: number | null;
+  contentType: string | null;
+}
+
+// ============================================================================
+// Type aliases (shared between web and API)
+// ============================================================================
+
+export type TemplateInputType = "TEXT" | "IMAGE" | "SELECT" | "NUMBER" | "TOGGLE";
+export type TemplateMapsToKind = "PROMPT_TEXT" | "REFERENCE_IMAGE" | "START_FRAME" | "END_FRAME" | "MODEL_PARAM";
+export type AssetKind = "PREVIEW" | "POSTER" | "OUTPUT" | "THUMBNAIL";
+export type AssetBucket = "PUBLIC" | "PRIVATE";
+export type AssetModerationStatus = "PENDING" | "APPROVED" | "REJECTED";
+export type CreditTierName = "LITE" | "STANDARD" | "PREMIUM" | "ULTRA";
+export type AccessLevel = "FREE" | "PAID";
+export type TemplateStatus = "DRAFT" | "TESTING" | "PUBLISHED" | "ARCHIVED";
+export type TemplateVersionState = "DRAFT" | "PUBLISHED" | "ARCHIVED";
+export type ProviderModelStatus = "ACTIVE" | "INACTIVE";
+
+// ============================================================================
+// Account enums (shared between web and API)
+// ============================================================================
+
+// 1. Remplacement pour Role
+export const Role = {
+  USER: "USER",
+  TEMPLATE_EDITOR: "TEMPLATE_EDITOR",
+  MODERATOR: "MODERATOR",
+  SUPPORT: "SUPPORT",
+  ADMIN: "ADMIN",
+} as const;
+
+// Extrait le type TypeScript automatiquement pour vos fonctions existantes
+export type Role = typeof Role[keyof typeof Role];
+
+
+// 2. Remplacement pour Status
+export const Status = {
+  ACTIVE: "ACTIVE",
+  SUSPENDED: "SUSPENDED",
+  BANNED: "BANNED",
+} as const;
+
+export type Status = typeof Status[keyof typeof Status];
+
+// ============================================================================
+// Model registry / template presentation types (shared between web and API)
+// ============================================================================
+
+export type TemplateMode =
+  | "TEXT_TO_VIDEO"
+  | "IMAGE_TO_VIDEO"
+  | "VIDEO_TO_VIDEO"
+  | "REFERENCE_TO_VIDEO";
 
 export interface TemplateSettings {
   previewVideoUrl?: string;
@@ -74,28 +247,42 @@ export interface TemplateSettings {
   [key: string]: any;
 }
 
-export type TemplateMode =
-  | "TEXT_TO_VIDEO"
-  | "IMAGE_TO_VIDEO"
-  | "VIDEO_TO_VIDEO"
-  | "REFERENCE_TO_VIDEO";
+export interface TemplateInputConfig {
+  key: string;
+  type: string;
+  label: string;
+  help_text?: string;
+  helpText?: string;
+  required: boolean;
+  sort_order?: number;
+  sortOrder?: number;
+  config?: {
+    options?: string[];
+    min?: number;
+    max?: number;
+    step?: number;
+    defaultValue?: any;
+    [key: string]: any;
+  };
+  maps_to?: {
+    kind: string;
+    slot?: number;
+    prompt_hint?: string;
+    parameter_key?: string;
+    fragment?: string;
+  };
+  mapsTo?: string;
+}
 
-export type ProviderModelStatus = "ACTIVE" | "INACTIVE";
-
-export interface ProviderModel {
-  id: string;
-  providerKey: string;
-  displayName: string;
-  modelId: string;
+export interface ModelCapabilities {
   mode: TemplateMode;
-  status: ProviderModelStatus;
   promptField: string;
   sourceVideoField?: string | null;
   sourceVideoIsArray: boolean;
   negativePromptField?: string | null;
   aspectRatioField?: string | null;
   durationField?: string | null;
-  durationValueType: string;
+  durationValueType: "number" | "string";
   resolutionField?: string | null;
   aspectRatios: string[];
   durations: Array<string | number>;
@@ -103,6 +290,16 @@ export interface ProviderModel {
   extraParams?: Record<string, any> | null;
   docsUrl?: string | null;
   notes?: string | null;
+  [key: string]: any;
+}
+
+export interface ProviderModel {
+  id: string;
+  providerKey: string;
+  modelId: string;
+  displayName: string;
+  capabilities: ModelCapabilities;
+  isActive: boolean;
   createdAt: string | Date;
   updatedAt: string | Date;
 }
@@ -111,95 +308,93 @@ export interface CreateProviderModelInput {
   providerKey?: string;
   displayName: string;
   modelId: string;
-  mode?: TemplateMode;
-  status?: ProviderModelStatus;
-  promptField?: string;
-  sourceVideoField?: string | null;
-  sourceVideoIsArray?: boolean;
-  negativePromptField?: string | null;
-  aspectRatioField?: string | null;
-  durationField?: string | null;
-  durationValueType?: string;
-  resolutionField?: string | null;
-  aspectRatios?: string[];
-  durations?: Array<string | number>;
-  resolutions?: string[];
-  extraParams?: Record<string, any> | null;
-  docsUrl?: string | null;
-  notes?: string | null;
+  capabilities?: Partial<ModelCapabilities>;
+  isActive?: boolean;
 }
 
 export type UpdateProviderModelInput = Partial<CreateProviderModelInput>;
 
-export interface CreateTemplateInput {
+export type ProviderModelResponse = ProviderModel;
+
+export interface ModelPrice {
+  id: string;
+  modelId: string;
+  effectiveFrom: string | Date;
+  resolution: string;
+  audio: boolean;
+  pricePerMicros: number;
+  createdAt: string | Date;
+}
+
+export interface CreditTier {
+  id: string;
   name: string;
-  slug?: string;
-  description?: string;
-  categoryId?: string;
-  category?: string;
-  providerKey?: string;
-  modelId?: string;
-  mode?: TemplateMode;
-  aspectRatio?: string;
-  durationSeconds?: number;
-  creditCost: number;
-  promptTemplate: string;
-  negativePrompt?: string;
-  sourceVideoUrl?: string;
-  previewVideoUrl?: string;
-  posterUrl?: string;
-  publishImmediately?: boolean;
-  inputs?: TemplateInputConfig[];
-  settingsJson?: TemplateSettings;
-  providerBindingsJson?: Record<string, any>;
+  credits: number;
+  effectiveFrom?: string | Date;
+  createdAt: string | Date;
 }
 
-export interface UpdateTemplateInput {
-  name?: string;
-  slug?: string;
-  description?: string;
-  categoryId?: string;
-  category?: string;
-  providerKey?: string;
-  modelId?: string;
-  mode?: TemplateMode;
-  aspectRatio?: string;
-  durationSeconds?: number;
-  creditCost?: number;
-  promptTemplate?: string;
-  negativePrompt?: string;
-  sourceVideoUrl?: string;
-  previewVideoUrl?: string;
-  posterUrl?: string;
-  publishImmediately?: boolean;
-  inputs?: TemplateInputConfig[];
-  settingsJson?: TemplateSettings;
-  providerBindingsJson?: Record<string, any>;
+export interface Category {
+  id: string;
+  slug: string;
+  name: string;
+  sortOrder: number;
+  createdAt: string | Date;
+  updatedAt: string | Date;
 }
 
-export interface PublishTemplateInput {
-  templateId?: string;
-  versionNumber?: number;
+export interface Asset {
+  id: string;
+  owner: string;
+  kind: AssetKind;
+  bucket: AssetBucket;
+  storageKey: string;
+  mimeType: string;
+  size: number;
+  moderationStatus: AssetModerationStatus;
+  createdAt: string | Date;
 }
+
+export interface AuditLog {
+  id: string;
+  actor: string;
+  action: string;
+  entity: string;
+  entityId: string;
+  before: Record<string, any> | null;
+  after: Record<string, any> | null;
+  createdAt: string | Date;
+}
+
+// ============================================================================
+// Admin API response types (shared between web and API)
+// ============================================================================
 
 export interface AdminTemplateVersion {
   id: string;
   templateId: string;
   versionNumber: number;
   name: string;
-  description: string;
+  description: string | null;
   previewAssetId?: string | null;
-  providerKey: string;
+  posterAssetId?: string | null;
+  providerKey?: string;
   modelId: string;
-  mode: TemplateMode;
+  mode?: TemplateMode;
   sourceVideoUrl?: string | null;
   previewVideoUrl?: string | null;
   posterUrl?: string | null;
   aspectRatio: string;
   durationSeconds: number;
+  durationSec?: number;
+  resolution?: string;
   creditCost: number;
+  creditTier?: CreditTierName;
+  creditCostOverride?: number | null;
+  accessLevel?: AccessLevel;
   promptTemplate: string;
-  negativePrompt: string;
+  negativePrompt: string | null;
+  modelParams?: Record<string, any> | null;
   settingsJson?: TemplateSettings | null;
   inputSchemaJson?: TemplateInputConfig[] | any;
   providerBindingsJson?: Record<string, any> | null;
@@ -216,21 +411,25 @@ export interface AdminTemplateVersion {
     config?: any;
     mapsTo?: any;
   }>;
-  status: string;
+  state?: TemplateVersionState;
+  status?: string;
   publishedAt?: string | Date | null;
   createdAt: string | Date;
-  updatedAt: string | Date;
+  updatedAt?: string | Date;
 }
 
 export interface AdminTemplate {
   id: string;
   slug: string;
   categoryId?: string | null;
-  status: "DRAFT" | "PUBLISHED" | "UNPUBLISHED" | "ARCHIVED";
+  status: TemplateStatus;
+  featured?: boolean;
   publishedVersionId?: string | null;
+  draftVersionId?: string | null;
   createdAt: string | Date;
   updatedAt: string | Date;
   activeVersion?: AdminTemplateVersion | null;
+  draftVersion?: AdminTemplateVersion | null;
   versions?: AdminTemplateVersion[];
   generationCount?: number;
 }
@@ -326,86 +525,4 @@ export interface AdminSession {
   role: string;
   token: string;
   loggedInAt: string;
-}
-
-export interface GenerateVideoJobPayload {
-  generationId: string;
-  priority?: number;
-}
-
-export interface NormalizedGenerationRequest {
-  generationId: string;
-  templateId: string;
-  templateVersionId: string;
-  providerKey: string;
-  modelId: string;
-  aspectRatio: string;
-  durationSeconds: number;
-  prompt: string;
-  negativePrompt?: string;
-  referenceImages: Array<{ url: string; role: string }>;
-  parameters: Record<string, any>;
-  seed?: number;
-}
-
-export interface ProviderJob {
-  providerJobId: string;
-  status: string;
-  raw?: any;
-}
-
-export interface ProviderJobStatus {
-  status: "queued" | "processing" | "succeeded" | "failed" | "cancelled";
-  progress?: number;
-  error?: string;
-  raw?: any;
-}
-
-export interface ProviderResult {
-  url: string;
-  durationSeconds?: number;
-  width?: number;
-  height?: number;
-  raw?: any;
-}
-
-export interface ModelCapabilitiesInterface {
-  providerKey: string;
-  modelId: string;
-  supportedAspectRatios: string[];
-  supportedDurations: number[];
-  maxReferenceImages: number;
-  supportedModes: string[];
-  supportsSeed: boolean;
-  supportsWebhook: boolean;
-}
-
-export enum UserRole {
-  USER = "USER",
-  MODERATOR = "MODERATOR",
-  ADMIN = "ADMIN",
-}
-
-export enum TemplateStatus {
-  DRAFT = "DRAFT",
-  PUBLISHED = "PUBLISHED",
-  UNPUBLISHED = "UNPUBLISHED",
-  ARCHIVED = "ARCHIVED",
-}
-
-export enum GenerationStatus {
-  QUEUED = "QUEUED",
-  VALIDATING = "VALIDATING",
-  SUBMITTED = "SUBMITTED",
-  PROCESSING = "PROCESSING",
-  DOWNLOADING = "DOWNLOADING",
-  POST_PROCESSING = "POST_PROCESSING",
-  COMPLETED = "COMPLETED",
-  FAILED = "FAILED",
-  CANCELLED = "CANCELLED",
-  RETRY_QUEUED = "RETRY_QUEUED",
-}
-
-export enum ProviderKey {
-  FAL = "FAL",
 }

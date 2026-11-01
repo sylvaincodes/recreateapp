@@ -1,373 +1,437 @@
-import {
-  BadRequestException,
-  ConflictException,
-  Injectable,
-  NotFoundException,
-} from "@nestjs/common";
-import {
-  Prisma,
-  TemplateInputType,
-  TemplateMode,
-  TemplateStatus,
-} from "@prisma/client";
+import { Injectable, NotFoundException, BadRequestException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service.js";
+import { AuditLogsService } from "../audit-logs/audit-logs.service.js";
 import type {
-  CreateTemplateDto,
-  TemplateInputPayload,
-} from "./template.schemas.js";
+  AdminTemplate,
+  AdminTemplateVersion,
+  CreateTemplateInput,
+  CreditTierName,
+  PublishTemplateInput,
+  TemplateVersionState,
+  UpdateTemplateInput,
+} from "@repo/shared";
 
-const templateInputInclude = {
-  inputs: { orderBy: { sortOrder: "asc" as const } },
+const MAPS_TO: Record<string, "PROMPT_TEXT" | "REFERENCE_IMAGE" | "START_FRAME" | "END_FRAME" | "MODEL_PARAM"> = {
+  prompt_text: "PROMPT_TEXT",
+  reference_image: "REFERENCE_IMAGE",
+  start_frame: "START_FRAME",
+  end_frame: "END_FRAME",
+  model_param: "MODEL_PARAM",
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function slugify(value: string) {
-  return value
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
-
-function canonicalConfig(input: TemplateInputPayload) {
-  return input.config ?? input.configJson ?? {};
-}
-
-function canonicalMapsTo(input: TemplateInputPayload) {
-  const mapsTo = input.mapsTo ?? input.maps_to;
-
-  if (!mapsTo) {
-    return { kind: "prompt_text" };
-  }
-
-  return {
-    kind: mapsTo.kind ?? "prompt_text",
-    ...(mapsTo.slot !== undefined ? { slot: mapsTo.slot } : {}),
-    ...(mapsTo.prompt_hint !== undefined || mapsTo.promptHint !== undefined
-      ? { prompt_hint: mapsTo.prompt_hint ?? mapsTo.promptHint }
-      : {}),
-    ...(mapsTo.parameter_key !== undefined || mapsTo.parameterKey !== undefined
-      ? { parameter_key: mapsTo.parameter_key ?? mapsTo.parameterKey }
-      : {}),
-    ...(mapsTo.fragment !== undefined ? { fragment: mapsTo.fragment } : {}),
-  };
-}
-
-function toInputDto(input: any) {
-  const config = isRecord(input.configJson) ? input.configJson : {};
-  const mapsTo = isRecord(input.mapsToJson)
-    ? input.mapsToJson
-    : { kind: "prompt_text" };
-
-  return {
-    id: input.id,
-    key: input.key,
-    type: String(input.type).toLowerCase(),
-    label: input.label,
-    helpText: input.helpText,
-    required: input.required,
-    sortOrder: input.sortOrder,
-    configJson: config,
-    mapsToJson: mapsTo,
-    config,
-    mapsTo,
-  };
-}
-
-function toVersionDto(version: any) {
-  const settings = isRecord(version.settingsJson) ? version.settingsJson : {};
-  const inputs = Array.isArray(version.inputs)
-    ? version.inputs.map(toInputDto)
-    : [];
-
-  return {
-    id: version.id,
-    templateId: version.templateId,
-    versionNumber: version.versionNumber,
-    name: version.name,
-    description: version.description ?? "",
-    providerKey: version.providerKey,
-    modelId: version.modelId,
-    mode: version.mode,
-    sourceVideoUrl: version.sourceVideoUrl,
-    previewVideoUrl:
-      version.previewVideoUrl ??
-      (typeof settings.previewVideoUrl === "string"
-        ? settings.previewVideoUrl
-        : null),
-    posterUrl:
-      version.posterUrl ??
-      (typeof settings.posterUrl === "string" ? settings.posterUrl : null),
-    aspectRatio: version.aspectRatio,
-    durationSeconds: version.durationSeconds,
-    creditCost: version.creditCost,
-    promptTemplate: version.promptTemplate,
-    negativePrompt: version.negativePrompt ?? "",
-    settingsJson: settings,
-    inputSchemaJson: version.inputSchemaJson ?? inputs,
-    providerBindingsJson: version.providerBindingsJson ?? null,
-    inputs,
-    status: version.status,
-    publishedAt: version.publishedAt,
-    createdAt: version.createdAt,
-    updatedAt: version.updatedAt,
-  };
-}
-
-function toTemplateDto(template: any) {
-  const activeVersion =
-    template.publishedVersion ??
-    (Array.isArray(template.versions) ? template.versions[0] : null);
-
-  return {
-    id: template.id,
-    slug: template.slug,
-    category: template.category,
-    categoryId: null,
-    status: template.status,
-    publishedVersionId: template.publishedVersionId,
-    createdAt: template.createdAt,
-    updatedAt: template.updatedAt,
-    activeVersion: activeVersion ? toVersionDto(activeVersion) : null,
-    versions: Array.isArray(template.versions)
-      ? template.versions.map(toVersionDto)
-      : undefined,
-    generationCount: 0,
-  };
-}
 
 @Injectable()
 export class TemplatesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly auditLogsService: AuditLogsService,
+  ) {}
 
-  async list() {
-    const templates = await this.prisma.template.findMany({
-      orderBy: { updatedAt: "desc" },
-      include: {
-        publishedVersion: { include: templateInputInclude },
-        versions: {
-          orderBy: { versionNumber: "desc" },
-          take: 1,
-          include: templateInputInclude,
-        },
+  async createTemplate(userId: string, dto: CreateTemplateInput): Promise<AdminTemplate> {
+    const model = await this.prisma.model.findUnique({
+      where: { id: dto.modelId },
+    });
+    if (!model || !model.isActive) {
+      throw new NotFoundException(`Model ${dto.modelId} not found or inactive`);
+    }
+
+    if (dto.previewAssetId) {
+      const preview = await this.prisma.asset.findUnique({
+        where: { id: dto.previewAssetId },
+      });
+      if (!preview || preview.kind !== "PREVIEW" || preview.bucket !== "PUBLIC") {
+        throw new BadRequestException("Invalid preview asset");
+      }
+    }
+    if (dto.posterAssetId) {
+      const poster = await this.prisma.asset.findUnique({
+        where: { id: dto.posterAssetId },
+      });
+      if (!poster || poster.kind !== "POSTER" || poster.bucket !== "PUBLIC") {
+        throw new BadRequestException("Invalid poster asset");
+      }
+    }
+
+    const published = dto.publishImmediately;
+    const state: TemplateVersionState = published ? "PUBLISHED" : "DRAFT";
+
+    const template = await this.prisma.template.create({
+      data: {
+        slug: dto.slug,
+        categoryId: dto.categoryId,
+        status: published ? "PUBLISHED" : "DRAFT",
       },
     });
 
-    return templates.map(toTemplateDto);
+    const version = await this.prisma.templateVersion.create({
+      data: {
+        templateId: template.id,
+        versionNumber: 1,
+        state,
+        name: dto.name,
+        description: dto.description,
+        aspectRatio: dto.aspectRatio,
+        durationSec: dto.durationSeconds,
+        resolution: dto.resolution ?? "1080p",
+        modelId: dto.modelId,
+        promptTemplate: dto.promptTemplate,
+        negativePrompt: dto.negativePrompt,
+        modelParams: {},
+        creditTier: dto.creditTier as CreditTierName,
+        creditCostOverride: dto.creditCostOverride ?? dto.creditCost ?? null,
+        accessLevel: dto.accessLevel ?? "FREE",
+        previewAssetId: dto.previewAssetId,
+        posterAssetId: dto.posterAssetId,
+        estimatedProviderCostMicros: dto.estimatedProviderCostMicros ?? 0,
+        createdBy: dto.createdBy ?? userId,
+        publishedAt: published ? new Date() : null,
+      },
+    });
+
+    for (const input of dto.inputs ?? []) {
+      await this.prisma.templateInput.create({
+        data: {
+          templateVersionId: version.id,
+          key: input.key,
+          type: input.type,
+          label: input.label,
+          helpText: input.helpText,
+          required: input.required,
+          sortOrder: input.sortOrder,
+          config: input.config,
+          mapsTo: MAPS_TO[input.mapsTo] ?? "PROMPT_TEXT",
+          slot: input.slot,
+          promptHint: input.promptHint,
+        },
+      });
+    }
+
+    if (published) {
+      await this.prisma.template.update({
+        where: { id: template.id },
+        data: { publishedVersionId: version.id },
+      });
+    } else {
+      await this.prisma.template.update({
+        where: { id: template.id },
+        data: { draftVersionId: version.id },
+      });
+    }
+
+    return this.getTemplate(template.id);
   }
 
-  async getById(id: string) {
+  async getAllTemplates(): Promise<AdminTemplate[]> {
+    const templates = await this.prisma.template.findMany({
+      include: {
+        publishedVersion: { include: { inputs: true } },
+        draftVersion: { include: { inputs: true } },
+        versions: { include: { inputs: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    return templates.map((template) => this.toAdminTemplate(template));
+  }
+
+  async getTemplate(id: string): Promise<AdminTemplate> {
     const template = await this.prisma.template.findUnique({
       where: { id },
       include: {
-        publishedVersion: { include: templateInputInclude },
-        versions: {
-          orderBy: { versionNumber: "desc" },
-          include: templateInputInclude,
-        },
+        publishedVersion: { include: { inputs: true } },
+        draftVersion: { include: { inputs: true } },
+        versions: { include: { inputs: true } },
       },
     });
-
     if (!template) {
-      throw new NotFoundException("Template not found");
+      throw new NotFoundException(`Template ${id} not found`);
     }
-
-    return toTemplateDto(template);
+    return this.toAdminTemplate(template);
   }
 
-  async create(input: CreateTemplateDto) {
-    const providerKey = input.providerKey ?? "FAL";
-    const model = await this.prisma.providerModel.findUnique({
-      where: {
-        providerKey_modelId: {
-          providerKey,
-          modelId: input.modelId,
-        },
+  async updateTemplate(id: string, dto: UpdateTemplateInput): Promise<AdminTemplate> {
+    const template = await this.prisma.template.findUnique({
+      where: { id },
+      include: { draftVersion: true },
+    });
+    if (!template) {
+      throw new NotFoundException(`Template ${id} not found`);
+    }
+
+    if (template.status === "PUBLISHED") {
+      throw new BadRequestException("Cannot update a published template directly. Create a new version instead.");
+    }
+
+    await this.prisma.template.update({
+      where: { id },
+      data: {
+        ...(dto.slug !== undefined ? { slug: dto.slug } : {}),
+        ...(dto.categoryId !== undefined ? { categoryId: dto.categoryId } : {}),
       },
     });
 
-    if (!model) {
-      throw new BadRequestException(
-        `Unknown provider model: ${providerKey}/${input.modelId}`,
-      );
+    if (template.draftVersionId) {
+      await this.prisma.templateVersion.update({
+        where: { id: template.draftVersionId },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name } : {}),
+          ...(dto.description !== undefined ? { description: dto.description } : {}),
+          ...(dto.modelId !== undefined ? { modelId: dto.modelId } : {}),
+          ...(dto.aspectRatio !== undefined ? { aspectRatio: dto.aspectRatio } : {}),
+          ...(dto.durationSeconds !== undefined ? { durationSec: dto.durationSeconds } : {}),
+          ...(dto.resolution !== undefined ? { resolution: dto.resolution } : {}),
+          ...(dto.promptTemplate !== undefined ? { promptTemplate: dto.promptTemplate } : {}),
+          ...(dto.negativePrompt !== undefined ? { negativePrompt: dto.negativePrompt } : {}),
+          ...(dto.creditTier !== undefined ? { creditTier: dto.creditTier as CreditTierName } : {}),
+          ...(dto.creditCostOverride !== undefined ? { creditCostOverride: dto.creditCostOverride } : {}),
+          ...(dto.accessLevel !== undefined ? { accessLevel: dto.accessLevel } : {}),
+          ...(dto.previewAssetId !== undefined ? { previewAssetId: dto.previewAssetId } : {}),
+          ...(dto.posterAssetId !== undefined ? { posterAssetId: dto.posterAssetId } : {}),
+        },
+      });
     }
 
-    if (model.status !== "ACTIVE") {
-      throw new BadRequestException("The selected provider model is inactive");
-    }
+    return this.getTemplate(id);
+  }
 
-    const slug = input.slug ?? slugify(input.name);
-    if (!slug) {
-      throw new BadRequestException("A valid slug is required");
-    }
-
-    const existing = await this.prisma.template.findUnique({
-      where: { slug },
-      select: { id: true },
+  async deleteTemplate(id: string): Promise<void> {
+    const template = await this.prisma.template.findUnique({
+      where: { id },
+      include: { versions: true },
     });
-    if (existing) {
-      throw new ConflictException("A template with this slug already exists");
+    if (!template) {
+      throw new NotFoundException(`Template ${id} not found`);
     }
 
-    const inputs = input.inputs ?? [];
-    const seenKeys = new Set<string>();
-    for (const item of inputs) {
-      const key = item.key.toLowerCase();
-      if (seenKeys.has(key)) {
-        throw new BadRequestException(`Duplicate input key: ${item.key}`);
-      }
-      seenKeys.add(key);
+    if (template.publishedVersionId) {
+      throw new BadRequestException("Cannot delete a published template. Archive it instead.");
+    }
+    if (template.versions.some((v) => v.state === "PUBLISHED")) {
+      throw new BadRequestException("Cannot delete a template with published versions. Archive it instead.");
     }
 
-    const status: TemplateStatus = input.publishImmediately
-      ? TemplateStatus.PUBLISHED
-      : TemplateStatus.DRAFT;
-    const publishedAt =
-      status === TemplateStatus.PUBLISHED ? new Date() : null;
-    const mode: TemplateMode = input.mode ?? model.mode;
+    await this.prisma.template.delete({ where: { id } });
+  }
 
-    const canonicalInputs = inputs.map((item, index) => {
-      const config = canonicalConfig(item);
-      const mapsTo = canonicalMapsTo(item);
-      return {
-        key: item.key,
-        type: item.type as TemplateInputType,
-        label: item.label,
-        helpText: item.helpText ?? item.help_text,
-        required: item.required ?? true,
-        sortOrder: item.sortOrder ?? item.sort_order ?? index,
-        config,
-        mapsTo,
-      };
+  async publishTemplate(id: string, _dto?: PublishTemplateInput): Promise<AdminTemplate> {
+    const template = await this.prisma.template.findUnique({
+      where: { id },
+      include: { versions: true },
     });
+    if (!template) {
+      throw new NotFoundException(`Template ${id} not found`);
+    }
 
-    const inputSchema = canonicalInputs.map((item) => ({
-      key: item.key,
-      type: item.type.toLowerCase(),
-      label: item.label,
-      help_text: item.helpText,
-      required: item.required,
-      sort_order: item.sortOrder,
-      config: item.config,
-      maps_to: item.mapsTo,
-    }));
+    if (template.status === "PUBLISHED") {
+      throw new BadRequestException("Template is already published");
+    }
 
-    const settingsJson = {
-      ...(input.settingsJson ?? {}),
-      ...(input.category ? { category: input.category } : {}),
-      ...(input.previewVideoUrl
-        ? { previewVideoUrl: input.previewVideoUrl }
-        : {}),
-      ...(input.posterUrl ? { posterUrl: input.posterUrl } : {}),
-    };
+    const draftVersion = template.draftVersionId
+      ? template.versions.find((v) => v.id === template.draftVersionId)
+      : template.versions.find((v) => v.state === "DRAFT");
+    if (!draftVersion) {
+      throw new BadRequestException("No draft version to publish");
+    }
 
-    const providerBindingsJson = input.providerBindingsJson ?? {
-      promptField: model.promptField,
-      sourceVideoField: model.sourceVideoField,
-      sourceVideoIsArray: model.sourceVideoIsArray,
-      negativePromptField: model.negativePromptField,
-      aspectRatioField: model.aspectRatioField,
-      durationField: model.durationField,
-      durationValueType: model.durationValueType,
-      resolutionField: model.resolutionField,
-      extraParams: model.extraParamsJson ?? {},
-    };
+    await this.validatePublish(template.id, draftVersion.id);
 
-    const aspectRatio =
-      input.aspectRatio ??
-      (Array.isArray(model.aspectRatiosJson) &&
-      typeof model.aspectRatiosJson[0] === "string"
-        ? model.aspectRatiosJson[0]
-        : "9:16");
-
-    const firstDuration = Array.isArray(model.durationsJson)
-      ? model.durationsJson[0]
-      : undefined;
-    const durationSeconds =
-      input.durationSeconds ??
-      (typeof firstDuration === "number" ? firstDuration : 10);
-
-    try {
-      const template = await this.prisma.$transaction(async (tx) => {
-        const created = await tx.template.create({
-          data: {
-            slug,
-            category: input.category ?? null,
-            status,
-          },
-        });
-
-        const version = await tx.templateVersion.create({
-          data: {
-            templateId: created.id,
-            versionNumber: 1,
-            name: input.name,
-            description: input.description ?? null,
-            providerKey,
-            modelId: input.modelId,
-            mode,
-            sourceVideoUrl: input.sourceVideoUrl || null,
-            previewVideoUrl: input.previewVideoUrl || null,
-            posterUrl: input.posterUrl || null,
-            aspectRatio,
-            durationSeconds,
-            creditCost: input.creditCost ?? 10,
-            promptTemplate: input.promptTemplate,
-            negativePrompt: input.negativePrompt || null,
-            settingsJson,
-            inputSchemaJson: inputSchema as Prisma.InputJsonValue,
-            providerBindingsJson:
-              providerBindingsJson as Prisma.InputJsonValue,
-            status,
-            publishedAt,
-            inputs: {
-              create: canonicalInputs.map((item) => ({
-                key: item.key,
-                type: item.type,
-                label: item.label,
-                helpText: item.helpText ?? null,
-                required: item.required,
-                sortOrder: item.sortOrder,
-                configJson: item.config as Prisma.InputJsonValue,
-                mapsToJson: item.mapsTo as Prisma.InputJsonValue,
-              })),
-            },
-          },
-        });
-
-        if (status === TemplateStatus.PUBLISHED) {
-          await tx.template.update({
-            where: { id: created.id },
-            data: { publishedVersionId: version.id },
-          });
-        }
-
-        return tx.template.findUniqueOrThrow({
-          where: { id: created.id },
-          include: {
-            publishedVersion: { include: templateInputInclude },
-            versions: {
-              orderBy: { versionNumber: "desc" },
-              include: templateInputInclude,
-            },
-          },
-        });
+    await this.prisma.$transaction(async (tx) => {
+      await tx.templateVersion.update({
+        where: { id: draftVersion.id },
+        data: { state: "PUBLISHED", publishedAt: new Date() },
       });
 
-      return toTemplateDto(template);
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === "P2002"
-      ) {
-        throw new ConflictException(
-          "A template with this slug already exists",
-        );
-      }
-      throw error;
+      await tx.template.update({
+        where: { id },
+        data: {
+          status: "PUBLISHED",
+          publishedVersionId: draftVersion.id,
+          draftVersionId: null,
+        },
+      });
+    });
+
+    return this.getTemplate(id);
+  }
+
+  async unpublishTemplate(id: string): Promise<AdminTemplate> {
+    const template = await this.prisma.template.findUnique({
+      where: { id },
+    });
+    if (!template) {
+      throw new NotFoundException(`Template ${id} not found`);
     }
+
+    if (template.status !== "PUBLISHED") {
+      throw new BadRequestException("Template is not published");
+    }
+
+    await this.prisma.template.update({
+      where: { id },
+      data: {
+        status: "DRAFT",
+        publishedVersionId: null,
+      },
+    });
+
+    return this.getTemplate(id);
+  }
+
+  async validatePublish(templateId: string, versionId?: string): Promise<void> {
+    const template = await this.prisma.template.findUnique({
+      where: { id: templateId },
+      include: {
+        draftVersion: { include: { inputs: true } },
+        versions: { include: { inputs: true } },
+      },
+    });
+    if (!template) {
+      throw new NotFoundException(`Template ${templateId} not found`);
+    }
+
+    const version =
+      (versionId ? template.versions.find((v) => v.id === versionId) : undefined) ??
+      template.draftVersion ??
+      template.versions.find((v) => v.state === "DRAFT");
+    if (!version) {
+      throw new BadRequestException("No draft version to publish");
+    }
+
+    const { promptTemplate, inputs } = version;
+
+    const placeholderRegex = /\{\{([\w_]+)\}\}/g;
+    const placeholders = [...promptTemplate.matchAll(placeholderRegex)].map((m) => m[1]);
+    const inputKeys = new Set(inputs.map((i) => i.key));
+    for (const key of placeholders) {
+      if (!inputKeys.has(key)) {
+        throw new BadRequestException(`Placeholder ${key} has no corresponding input`);
+      }
+    }
+
+    const keyRegex = /^[a-z][a-z0-9_]{0,31}$/;
+    const keys = new Set<string>();
+    for (const input of inputs) {
+      if (!promptTemplate.includes(`{{${input.key}}}`)) {
+        throw new BadRequestException(`Input ${input.key} is not used in the prompt template`);
+      }
+      if (!keyRegex.test(input.key)) {
+        throw new BadRequestException(`Invalid key: ${input.key}`);
+      }
+      if (keys.has(input.key)) {
+        throw new BadRequestException(`Duplicate key: ${input.key}`);
+      }
+      keys.add(input.key);
+    }
+
+    const model = await this.prisma.model.findUnique({
+      where: { id: version.modelId },
+    });
+    if (!model || !model.isActive) {
+      throw new BadRequestException(`Model ${version.modelId} not found or inactive`);
+    }
+
+    const capabilities = (model.capabilities as any) ?? {};
+    const supportedAspectRatios: string[] = capabilities.aspectRatios ?? [];
+    if (supportedAspectRatios.length > 0 && !supportedAspectRatios.includes(version.aspectRatio)) {
+      throw new BadRequestException(`Aspect ratio ${version.aspectRatio} not supported by model`);
+    }
+
+    if (version.previewAssetId) {
+      const asset = await this.prisma.asset.findUnique({
+        where: { id: version.previewAssetId },
+      });
+      if (!asset || asset.kind !== "PREVIEW") {
+        throw new BadRequestException("Invalid preview asset");
+      }
+    }
+    if (version.posterAssetId) {
+      const asset = await this.prisma.asset.findUnique({
+        where: { id: version.posterAssetId },
+      });
+      if (!asset || asset.kind !== "POSTER") {
+        throw new BadRequestException("Invalid poster asset");
+      }
+    }
+
+    for (const input of inputs) {
+      if (input.type === "SELECT") {
+        const options = (input.config as any)?.options ?? [];
+        if (options.length > 20) {
+          throw new BadRequestException(`Input ${input.key} has too many options (max 20)`);
+        }
+      }
+    }
+  }
+
+  private toAdminTemplate(template: any): AdminTemplate {
+    const activeVersion =
+      template.publishedVersion ??
+      template.draftVersion ??
+      template.versions?.[0] ??
+      null;
+
+    return {
+      id: template.id,
+      slug: template.slug,
+      categoryId: template.categoryId,
+      status: template.status,
+      featured: template.featured,
+      publishedVersionId: template.publishedVersionId,
+      draftVersionId: template.draftVersionId,
+      createdAt: template.createdAt,
+      updatedAt: template.updatedAt,
+      activeVersion: activeVersion ? this.toAdminVersion(activeVersion) : null,
+      draftVersion: template.draftVersion ? this.toAdminVersion(template.draftVersion) : null,
+      versions: Array.isArray(template.versions)
+        ? template.versions.map((version: any) => this.toAdminVersion(version))
+        : undefined,
+    };
+  }
+
+  private toAdminVersion(version: any): AdminTemplateVersion {
+    const inputs = Array.isArray(version.inputs)
+      ? version.inputs.map((input: any) => ({
+          id: input.id,
+          key: input.key,
+          type: input.type,
+          label: input.label,
+          helpText: input.helpText,
+          required: input.required,
+          sortOrder: input.sortOrder,
+          config: input.config,
+          mapsTo: input.mapsTo,
+        }))
+      : [];
+
+    return {
+      id: version.id,
+      templateId: version.templateId,
+      versionNumber: version.versionNumber,
+      name: version.name,
+      description: version.description,
+      previewAssetId: version.previewAssetId,
+      posterAssetId: version.posterAssetId,
+      modelId: version.modelId,
+      aspectRatio: version.aspectRatio,
+      durationSeconds: version.durationSec,
+      durationSec: version.durationSec,
+      resolution: version.resolution,
+      creditCost: version.creditCostOverride ?? 0,
+      creditTier: version.creditTier,
+      creditCostOverride: version.creditCostOverride,
+      accessLevel: version.accessLevel,
+      promptTemplate: version.promptTemplate,
+      negativePrompt: version.negativePrompt,
+      modelParams: version.modelParams,
+      settingsJson: {
+        category: version.categoryId,
+      },
+      inputSchemaJson: inputs,
+      inputs,
+      state: version.state,
+      status: version.state,
+      publishedAt: version.publishedAt,
+      createdAt: version.createdAt,
+      updatedAt: version.updatedAt,
+    };
   }
 }

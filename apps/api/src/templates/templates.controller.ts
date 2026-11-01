@@ -1,50 +1,70 @@
 import {
-  BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Param,
+  ParseUUIDPipe,
   Post,
-  UseGuards,
+  Put,
+  UseGuards
 } from "@nestjs/common";
+import { ApiOperation } from "@nestjs/swagger";
+import type {
+  CreateTemplateInput,
+  PublishTemplateInput,
+  UpdateTemplateInput,
+} from "@repo/shared";
 import { AuthGuard } from "../auth/auth.guard.js";
 import { Roles, RolesGuard } from "../auth/roles.guard.js";
-import { createTemplateSchema } from "./template.schemas.js";
 import { TemplatesService } from "./templates.service.js";
 
 @Controller("admin/templates")
 @UseGuards(AuthGuard, RolesGuard)
+@Roles("ADMIN", "TEMPLATE_EDITOR")
 export class TemplatesController {
-  constructor(private readonly templates: TemplatesService) {}
+  constructor(private readonly templatesService: TemplatesService) {}
 
   @Get()
-  @Roles("ADMIN", "TEMPLATE_EDITOR")
-  list() {
-    return this.templates.list();
+  @ApiOperation({ summary: "List all templates" })
+  async getAll() {
+    return this.templatesService.getAllTemplates();
   }
 
   @Get(":id")
-  @Roles("ADMIN", "TEMPLATE_EDITOR")
-  getById(@Param("id") id: string) {
-    return this.templates.getById(id);
+  @ApiOperation({ summary: "Get template by ID" })
+  async getTemplate(@Param("id", new ParseUUIDPipe()) id: string) {
+    return this.templatesService.getTemplate(id);
   }
 
   @Post()
-  @Roles("ADMIN", "TEMPLATE_EDITOR")
-  create(@Body() body: unknown) {
-    const parsed = createTemplateSchema.safeParse(body);
-    if (!parsed.success) {
-      throw new BadRequestException(
-        parsed.error.issues
-          .map((issue) =>
-            issue.path.length > 0
-              ? `${issue.path.join(".")}: ${issue.message}`
-              : issue.message,
-          )
-          .join(", "),
-      );
-    }
+  @ApiOperation({ summary: "Create template" })
+  async create(@Body() dto: CreateTemplateInput) {
+    return this.templatesService.createTemplate(dto.createdBy || "system", dto);
+  }
 
-    return this.templates.create(parsed.data);
+  @Put(":id")
+  @ApiOperation({ summary: "Update template (draft only)" })
+  async update(@Param("id", new ParseUUIDPipe()) id: string, @Body() dto: UpdateTemplateInput) {
+    return this.templatesService.updateTemplate(id, dto);
+  }
+
+  @Delete(":id")
+  @ApiOperation({ summary: "Delete template (drafts only)" })
+  async delete(@Param("id", new ParseUUIDPipe()) id: string) {
+    await this.templatesService.deleteTemplate(id);
+    return { message: "Template deleted" };
+  }
+
+  @Post(":id/publish")
+  @ApiOperation({ summary: "Publish template" })
+  async publish(@Param("id", new ParseUUIDPipe()) id: string, @Body() dto: PublishTemplateInput) {
+    return this.templatesService.publishTemplate(id, dto);
+  }
+
+  @Post(":id/unpublish")
+  @ApiOperation({ summary: "Unpublish template" })
+  async unpublish(@Param("id", new ParseUUIDPipe()) id: string) {
+    return this.templatesService.unpublishTemplate(id);
   }
 }

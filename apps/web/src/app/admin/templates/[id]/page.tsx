@@ -1,11 +1,12 @@
 "use client"
 
-import { api } from "@/lib/api"
+import { ApiError, api } from "@/lib/api"
 import { useRouter } from "next/navigation"
 import { useEffect, useState } from "react"
+import type { AdminTemplate } from "@repo/shared"
 import { TemplateForm } from "@/components/modules/admin"
 
-const DEFAULT_TEMPLATE: any = {
+const DEFAULT_TEMPLATE: AdminTemplate = {
   id: "",
   slug: "",
   status: "DRAFT",
@@ -13,48 +14,77 @@ const DEFAULT_TEMPLATE: any = {
   updatedAt: new Date().toISOString(),
 }
 
+type PageStatus = "loading" | "ready" | "error"
+
 export default function AdminTemplateDetailPage({
   params,
 }: {
   params: Promise<{ id: string }>
 }) {
   const router = useRouter()
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null)
   const [template, setTemplate] = useState(DEFAULT_TEMPLATE)
+  const [status, setStatus] = useState<PageStatus>("loading")
+  const [retryKey, setRetryKey] = useState(0)
 
   useEffect(() => {
+    let cancelled = false
+
     const load = async () => {
       const { id } = await params
       try {
-        const profile = await api.admin.me()
-        if (profile.role === "ADMIN") {
-          setIsAuthenticated(true)
-          const data = await api.admin.templates.getById(id)
-          setTemplate(data || DEFAULT_TEMPLATE)
-        } else {
-          router.push("/admin/login")
+        const data = await api.admin.templates.getById(id)
+        if (cancelled) return
+        setTemplate(data || DEFAULT_TEMPLATE)
+        setStatus("ready")
+      } catch (error) {
+        if (cancelled) return
+        if (error instanceof ApiError && error.status === 401) {
+          router.replace("/admin/login")
+          return
         }
-      } catch {
-        router.push("/admin/login")
+        if (error instanceof ApiError && error.status === 403) {
+          router.replace("/")
+          return
+        }
+        setStatus("error")
       }
     }
-    load()
-  }, [])
 
-  if (isAuthenticated === null) {
+    void load()
+
+    return () => {
+      cancelled = true
+    }
+  }, [params, retryKey, router])
+
+  if (status === "loading") {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-base">
-        <div className="text-center">
-          <h2 className="font-display text-xl font-semibold tracking-tight text-foreground">
-            Loading…
-          </h2>
-        </div>
+      <div className="rounded-2xl border border-line bg-surface p-12 text-center">
+        <p className="font-display text-sm text-muted">Loading template…</p>
       </div>
     )
   }
 
-  if (!isAuthenticated) {
-    return null
+  if (status === "error") {
+    return (
+      <div className="rounded-2xl border border-line bg-surface p-8 text-center">
+        <h1 className="font-display text-lg font-semibold text-foreground">
+          Could not load template
+        </h1>
+        <p className="mt-2 text-sm text-muted">
+          The template may not exist, or the API may be unavailable.
+        </p>
+        <button
+          onClick={() => {
+            setStatus("loading")
+            setRetryKey((key) => key + 1)
+          }}
+          className="mt-5 rounded-full bg-accent px-5 py-2 text-sm font-semibold text-black transition-colors hover:bg-accent-dim"
+        >
+          Retry
+        </button>
+      </div>
+    )
   }
 
   return <TemplateForm mode="edit" session={null} template={template} />

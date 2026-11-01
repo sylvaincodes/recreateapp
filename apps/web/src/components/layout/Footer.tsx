@@ -1,3 +1,5 @@
+import Link from "next/link"
+
 export function Footer() {
   return (
     <footer className="border-t border-line bg-base py-12">
@@ -14,15 +16,15 @@ export function Footer() {
             </span>
           </div>
           <div className="flex flex-col md:flex-row gap-4 text-sm text-muted">
-            <a href="/" className="hover:text-accent transition-colors">
+            <Link href="/" className="hover:text-accent transition-colors">
               Templates
-            </a>
-            <a href="/" className="hover:text-accent transition-colors">
+            </Link>
+            <Link href="/" className="hover:text-accent transition-colors">
               Dashboard
-            </a>
-            <a href="/" className="hover:text-accent transition-colors">
+            </Link>
+            <Link href="/" className="hover:text-accent transition-colors">
               Pricing
-            </a>
+            </Link>
           </div>
           <div className="flex items-center gap-2 text-xs text-faint">
             <p>Questions or feedback?</p>

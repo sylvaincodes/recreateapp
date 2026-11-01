@@ -1,5 +1,6 @@
 export const dynamic = 'force-dynamic'
 
+import Link from "next/link";
 import { AuthForm } from "@/components/modules/auth";
 
 export default function AdminLoginPage() {
@@ -11,12 +12,12 @@ export default function AdminLoginPage() {
             <span className="h-1.5 w-1.5 rounded-full bg-accent" />
             Internal Portal
           </span>
-          <a
+          <Link
             href="/"
             className="text-xs text-muted hover:text-accent transition-colors"
           >
             ← Back to App
-          </a>
+          </Link>
         </div>
 
         <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
@@ -28,12 +29,12 @@ export default function AdminLoginPage() {
 
         <AuthForm mode="signin" next="/admin" />
 
-        <a
+        <Link
           href="/"
           className="block mt-8 text-center rounded-full border border-line-strong bg-surface py-2.5 text-xs font-medium text-muted transition-colors hover:border-accent/40 hover:text-accent"
         >
           ← Back to App
-        </a>
+        </Link>
       </div>
     </main>
   );

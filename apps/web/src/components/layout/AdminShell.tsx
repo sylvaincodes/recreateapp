@@ -88,7 +88,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       // Always clear local state and leave the admin area below.
     } finally {
       api.signOut()
-      window.location.assign("/admin/login")
+      router.replace("/admin/login")
     }
   }
 

@@ -49,4 +49,4 @@ async function bootstrap() {
   console.log(`🚀 API listening on http://localhost:${process.env.API_PORT ?? 4000}`);
 }
 
-bootstrap();
+void bootstrap();

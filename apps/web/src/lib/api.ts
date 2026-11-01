@@ -3,9 +3,18 @@ import type {
   AdminStats,
   AdminTemplate,
   AdminUser,
+  Asset,
+  Category,
   CreateProviderModelInput,
+  CreateTemplateInput,
+  GenerateVideoRequestDto,
   ProviderModel,
   UpdateProviderModelInput,
+  UpdateTemplateInput,
+  UploadCompleteInput,
+  UploadCompleteResult,
+  UploadPresignInput,
+  UploadPresignResult,
 } from "@repo/shared"
 import { getToken } from "./auth-client"
 
@@ -26,19 +35,17 @@ export interface Me {
   status: string
 }
 
-export interface PresignUploadResult {
-  key: string
-  uploadUrl: string
-  publicUrl: string
-  expiresIn: number
+export type PresignUploadResult = UploadPresignResult
+export type CompleteUploadResult = UploadCompleteResult
+
+export interface UploadPresignRequest {
+  fileName: string
+  contentType: string
+  kind: string
+  size?: number
 }
 
-export interface CompleteUploadResult {
-  key: string
-  publicUrl: string
-  size: number | null
-  contentType: string | null
-}
+export type AdminAsset = Asset & { publicUrl: string | null }
 
 export class ApiError extends Error {
   status: number
@@ -188,12 +195,12 @@ export const api = {
       getAll: () => apiRequestWithCache<AdminTemplate[]>("/admin/templates"),
       getById: (id: string) =>
         apiRequestWithCache<AdminTemplate>(`/admin/templates/${id}`),
-      create: (data: any) =>
+      create: (data: CreateTemplateInput) =>
         apiRequestWithCache<AdminTemplate>("/admin/templates", {
           method: "POST",
           body: JSON.stringify(data),
         }),
-      update: (id: string, data: any) =>
+      update: (id: string, data: UpdateTemplateInput) =>
         apiRequestWithCache<AdminTemplate>(`/admin/templates/${id}`, {
           method: "PUT",
           body: JSON.stringify(data),
@@ -234,12 +241,7 @@ export const api = {
         }),
     },
     uploads: {
-      presign: (data: {
-        fileName: string
-        contentType: string
-        kind: "source_video" | "preview_video" | "poster"
-        size?: number
-      }) =>
+      presign: (data: UploadPresignInput) =>
         apiRequestWithCache<PresignUploadResult>("/admin/uploads/presign", {
           method: "POST",
           body: JSON.stringify(data),
@@ -247,8 +249,15 @@ export const api = {
       complete: (key: string) =>
         apiRequestWithCache<CompleteUploadResult>("/admin/uploads/complete", {
           method: "POST",
-          body: JSON.stringify({ key }),
+          body: JSON.stringify({ key } satisfies UploadCompleteInput),
         }),
+    },
+    assets: {
+      getById: (id: string) =>
+        apiRequestWithCache<AdminAsset>(`/admin/assets/${id}`),
+    },
+    categories: {
+      getAll: () => apiRequestWithCache<Category[]>("/admin/categories"),
     },
     generations: {
       getAll: () => apiRequestWithCache<AdminGeneration[]>("/admin/generations"),
@@ -259,26 +268,30 @@ export const api = {
     me: getMe,
   },
   templates: {
-    getAll: () => apiRequestWithCache<any[]>("/templates"),
-    getBySlug: (slug: string) => apiRequestWithCache<any>(`/templates/${slug}`),
+    getAll: () => apiRequestWithCache<AdminTemplate[]>("/templates"),
+    getBySlug: (slug: string) =>
+      apiRequestWithCache<AdminTemplate>(`/templates/${slug}`),
   },
   generations: {
-    create: (data: any) =>
-      apiRequestWithCache<any>("/generations", {
+    create: (data: GenerateVideoRequestDto) =>
+      apiRequestWithCache<AdminGeneration>("/generations", {
         method: "POST",
         body: JSON.stringify(data),
       }),
-    getAll: () => apiRequestWithCache<any[]>("/generations"),
-    getById: (id: string) => apiRequestWithCache<any>(`/generations/${id}`),
+    getAll: () => apiRequestWithCache<AdminGeneration[]>("/generations"),
+    getById: (id: string) =>
+      apiRequestWithCache<AdminGeneration>(`/generations/${id}`),
   },
   uploads: {
-    presign: (data: any) =>
-      apiRequestWithCache<any>("/uploads/presign", {
+    presign: (data: UploadPresignRequest) =>
+      apiRequestWithCache<PresignUploadResult>("/uploads/presign", {
         method: "POST",
         body: JSON.stringify(data),
       }),
     complete: (id: string) =>
-      apiRequestWithCache<any>(`/uploads/${id}/complete`, { method: "POST" }),
+      apiRequestWithCache<CompleteUploadResult>(`/uploads/${id}/complete`, {
+        method: "POST",
+      }),
   },
   credits: {
     getBalance: () => apiRequestWithCache<{ balance: number }>("/credits/balance"),

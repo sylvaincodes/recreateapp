@@ -1,16 +1,17 @@
 "use client"
 
+import Image from "next/image"
 import Link from "next/link"
 import { api } from "@/lib/api"
 import { useState } from "react"
-import type { AdminTemplate } from "@repo/shared"
+import type { AdminSession, AdminTemplate } from "@repo/shared"
 
 interface TemplatesTableProps {
-  session: any
+  session: AdminSession | null
   templates: AdminTemplate[]
 }
 
-export function TemplatesTable({ session, templates }: TemplatesTableProps) {
+export function TemplatesTable({ templates }: TemplatesTableProps) {
   const [filter, setFilter] = useState<"ALL" | "PUBLISHED" | "DRAFT" | "ARCHIVED">("ALL")
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null)
 
@@ -25,7 +26,6 @@ export function TemplatesTable({ session, templates }: TemplatesTableProps) {
     setActionLoadingId(id)
     try {
       await api.admin.templates.publish(id)
-      // optimistic update handled by server re-fetch on navigation
     } catch (e) {
       console.error(e)
     } finally {
@@ -45,7 +45,7 @@ export function TemplatesTable({ session, templates }: TemplatesTableProps) {
   }
 
   const handleDelete = async (id: string, name: string) => {
-    if (!confirm(`Are you sure you want to delete or archive "${name}"?`)) return
+    if (!confirm(`Are you sure you want to archive "${name}"?`)) return
     setActionLoadingId(id)
     try {
       await api.admin.templates.delete(id)
@@ -149,11 +149,10 @@ export function TemplatesTable({ session, templates }: TemplatesTableProps) {
                 const poster =
                   version?.settingsJson?.posterUrl ||
                   "/Edit_image_removing_phone_8a471e64.jpg"
+                const inputSchema = version?.inputSchemaJson
                 const inputCount =
                   version?.inputs?.length ||
-                  (Array.isArray(version?.inputSchemaJson as any)
-                    ? (version?.inputSchemaJson as any).length
-                    : 0)
+                  (Array.isArray(inputSchema) ? inputSchema.length : 0)
 
                 const isActionLoading = actionLoadingId === t.id
 
@@ -165,10 +164,12 @@ export function TemplatesTable({ session, templates }: TemplatesTableProps) {
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3.5">
                         <div className="relative h-14 w-10 shrink-0 overflow-hidden rounded-lg border border-line bg-base">
-                          <img
+                          <Image
                             src={poster}
                             alt=""
-                            className="h-full w-full object-cover"
+                            fill
+                            sizes="40px"
+                            className="object-cover"
                           />
                         </div>
                         <div className="min-w-0">
@@ -258,7 +259,7 @@ export function TemplatesTable({ session, templates }: TemplatesTableProps) {
                         <button
                           onClick={() => handleDelete(t.id, version?.name || t.slug)}
                           disabled={isActionLoading}
-                          title="Delete or Archive Template"
+                          title="Archive Template"
                           className="rounded-lg p-1.5 text-muted hover:bg-red-500/10 hover:text-red-400 transition-colors"
                         >
                           ✕

@@ -8,7 +8,7 @@ import {
   ForbiddenException,
 } from "@nestjs/common";
 import { AuthService } from "./auth.service.js";
-import { Status } from "@prisma/client";
+import { Status } from "@repo/shared";
 
 @Injectable()
 export class AuthGuard implements CanActivate {

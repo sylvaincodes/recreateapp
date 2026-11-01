@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Post,
+  Req,
   UseGuards,
 } from "@nestjs/common";
 import { AuthGuard } from "../auth/auth.guard.js";
@@ -31,13 +32,16 @@ export class StorageController {
   }
 
   @Post("complete")
-  complete(@Body() body: unknown) {
+  complete(
+    @Body() body: unknown,
+    @Req() req: { profile: { authUserId: string } },
+  ) {
     const parsed = completeUploadSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException(
         parsed.error.issues.map((issue) => issue.message).join(", "),
       );
     }
-    return this.storage.complete(parsed.data);
+    return this.storage.complete(parsed.data, req.profile.authUserId);
   }
 }

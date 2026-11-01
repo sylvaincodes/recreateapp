@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react"
 import { Pencil, Plus, RefreshCw, X } from "lucide-react"
 import type {
   CreateProviderModelInput,
+  ModelCapabilities,
   ProviderModel,
   TemplateMode,
 } from "@repo/shared"
@@ -14,14 +15,14 @@ interface ModelFormState {
   modelId: string
   providerKey: string
   mode: TemplateMode
-  status: "ACTIVE" | "INACTIVE"
+  isActive: boolean
   promptField: string
   sourceVideoField: string
   sourceVideoIsArray: boolean
   negativePromptField: string
   aspectRatioField: string
   durationField: string
-  durationValueType: string
+  durationValueType: "number" | "string"
   resolutionField: string
   aspectRatios: string
   durations: string
@@ -36,7 +37,7 @@ const EMPTY_FORM: ModelFormState = {
   modelId: "",
   providerKey: "FAL",
   mode: "VIDEO_TO_VIDEO",
-  status: "ACTIVE",
+  isActive: true,
   promptField: "prompt",
   sourceVideoField: "video_url",
   sourceVideoIsArray: false,
@@ -67,29 +68,34 @@ function splitList(value: string) {
     .filter(Boolean)
 }
 
+function capabilitiesOf(model: ProviderModel): Partial<ModelCapabilities> {
+  return (model.capabilities ?? {}) as Partial<ModelCapabilities>
+}
+
 function toFormState(model: ProviderModel): ModelFormState {
+  const capabilities = capabilitiesOf(model)
   return {
     displayName: model.displayName,
     modelId: model.modelId,
     providerKey: model.providerKey,
-    mode: model.mode,
-    status: model.status,
-    promptField: model.promptField,
-    sourceVideoField: model.sourceVideoField || "",
-    sourceVideoIsArray: model.sourceVideoIsArray,
-    negativePromptField: model.negativePromptField || "",
-    aspectRatioField: model.aspectRatioField || "",
-    durationField: model.durationField || "",
-    durationValueType: model.durationValueType,
-    resolutionField: model.resolutionField || "",
-    aspectRatios: model.aspectRatios.join(", "),
-    durations: model.durations.join(", "),
-    resolutions: model.resolutions.join(", "),
-    extraParams: model.extraParams
-      ? JSON.stringify(model.extraParams, null, 2)
+    mode: capabilities.mode ?? "VIDEO_TO_VIDEO",
+    isActive: model.isActive,
+    promptField: capabilities.promptField ?? "prompt",
+    sourceVideoField: capabilities.sourceVideoField ?? "",
+    sourceVideoIsArray: capabilities.sourceVideoIsArray ?? false,
+    negativePromptField: capabilities.negativePromptField ?? "",
+    aspectRatioField: capabilities.aspectRatioField ?? "",
+    durationField: capabilities.durationField ?? "",
+    durationValueType: capabilities.durationValueType ?? "number",
+    resolutionField: capabilities.resolutionField ?? "",
+    aspectRatios: (capabilities.aspectRatios ?? []).join(", "),
+    durations: (capabilities.durations ?? []).join(", "),
+    resolutions: (capabilities.resolutions ?? []).join(", "),
+    extraParams: capabilities.extraParams
+      ? JSON.stringify(capabilities.extraParams, null, 2)
       : "",
-    docsUrl: model.docsUrl || "",
-    notes: model.notes || "",
+    docsUrl: capabilities.docsUrl ?? "",
+    notes: capabilities.notes ?? "",
   }
 }
 
@@ -118,7 +124,29 @@ export function ModelsManager() {
   }
 
   useEffect(() => {
-    void loadModels()
+    let cancelled = false
+
+    api.admin.models
+      .getAll()
+      .then((data) => {
+        if (!cancelled) setModels(data)
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(
+            err instanceof ApiError
+              ? err.message
+              : "Could not load provider models.",
+          )
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   const updateField = <K extends keyof ModelFormState>(
@@ -168,19 +196,15 @@ export function ModelsManager() {
         extraParams = parsed as Record<string, unknown>
       }
 
-      const payload: CreateProviderModelInput = {
-        providerKey: form.providerKey.trim() || "FAL",
-        displayName: form.displayName.trim(),
-        modelId: form.modelId.trim(),
+      const capabilities: Partial<ModelCapabilities> = {
         mode: form.mode,
-        status: form.status,
         promptField: form.promptField.trim() || "prompt",
         sourceVideoField: form.sourceVideoField.trim() || null,
         sourceVideoIsArray: form.sourceVideoIsArray,
         negativePromptField: form.negativePromptField.trim() || null,
         aspectRatioField: form.aspectRatioField.trim() || null,
         durationField: form.durationField.trim() || null,
-        durationValueType: form.durationValueType.trim() || "number",
+        durationValueType: form.durationValueType,
         resolutionField: form.resolutionField.trim() || null,
         aspectRatios: splitList(form.aspectRatios),
         durations: splitList(form.durations).map((value) =>
@@ -190,6 +214,14 @@ export function ModelsManager() {
         extraParams,
         docsUrl: form.docsUrl.trim() || null,
         notes: form.notes.trim() || null,
+      }
+
+      const payload: CreateProviderModelInput = {
+        providerKey: form.providerKey.trim() || "FAL",
+        displayName: form.displayName.trim(),
+        modelId: form.modelId.trim(),
+        capabilities,
+        isActive: form.isActive,
       }
 
       if (editingId) {
@@ -217,7 +249,7 @@ export function ModelsManager() {
     setError(null)
     try {
       const updated = await api.admin.models.update(model.id, {
-        status: model.status === "ACTIVE" ? "INACTIVE" : "ACTIVE",
+        isActive: !model.isActive,
       })
       setModels((current) =>
         current.map((item) => (item.id === updated.id ? updated : item)),
@@ -337,12 +369,9 @@ export function ModelsManager() {
 
             <Field label="Status">
               <select
-                value={form.status}
+                value={form.isActive ? "ACTIVE" : "INACTIVE"}
                 onChange={(event) =>
-                  updateField(
-                    "status",
-                    event.target.value as "ACTIVE" | "INACTIVE",
-                  )
+                  updateField("isActive", event.target.value === "ACTIVE")
                 }
                 className="input"
               >
@@ -423,7 +452,10 @@ export function ModelsManager() {
               <select
                 value={form.durationValueType}
                 onChange={(event) =>
-                  updateField("durationValueType", event.target.value)
+                  updateField(
+                    "durationValueType",
+                    event.target.value as "number" | "string",
+                  )
                 }
                 className="input"
               >
@@ -574,68 +606,74 @@ export function ModelsManager() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-line text-sm">
-                {models.map((model) => (
-                  <tr
-                    key={model.id}
-                    className="transition-colors hover:bg-surface-2/40"
-                  >
-                    <td className="px-5 py-4">
-                      <p className="font-display font-semibold text-foreground">
-                        {model.displayName}
-                      </p>
-                      <p className="mt-0.5 max-w-md truncate font-mono text-[11px] text-faint">
-                        {model.modelId}
-                      </p>
-                    </td>
-                    <td className="px-5 py-4 font-mono text-[11px] text-muted">
-                      {model.mode}
-                    </td>
-                    <td className="px-5 py-4 font-mono text-xs text-muted">
-                      {model.sourceVideoField || "-"}
-                      {model.sourceVideoIsArray ? "[]" : ""}
-                    </td>
-                    <td className="px-5 py-4">
-                      <div className="flex flex-wrap gap-1">
-                        {model.aspectRatios.length > 0 && (
-                          <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-muted">
-                            {model.aspectRatios.join(" / ")}
-                          </span>
-                        )}
-                        {model.resolutions.length > 0 && (
-                          <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-muted">
-                            {model.resolutions.join(" / ")}
-                          </span>
-                        )}
-                        {model.durations.length > 0 && (
-                          <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-muted">
-                            {model.durations.join(" / ")}s
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-5 py-4">
-                      <button
-                        onClick={() => void toggleStatus(model)}
-                        className={`rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider transition-colors ${
-                          model.status === "ACTIVE"
-                            ? "border-accent/30 bg-accent/10 text-accent"
-                            : "border-line bg-surface-2 text-faint"
-                        }`}
-                      >
-                        {model.status}
-                      </button>
-                    </td>
-                    <td className="px-5 py-4 text-right">
-                      <button
-                        onClick={() => openEdit(model)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:border-line-strong hover:text-foreground"
-                      >
-                        <Pencil className="h-3 w-3" />
-                        Edit
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {models.map((model) => {
+                  const capabilities = capabilitiesOf(model)
+                  const aspectRatios = capabilities.aspectRatios ?? []
+                  const resolutions = capabilities.resolutions ?? []
+                  const durations = capabilities.durations ?? []
+                  return (
+                    <tr
+                      key={model.id}
+                      className="transition-colors hover:bg-surface-2/40"
+                    >
+                      <td className="px-5 py-4">
+                        <p className="font-display font-semibold text-foreground">
+                          {model.displayName}
+                        </p>
+                        <p className="mt-0.5 max-w-md truncate font-mono text-[11px] text-faint">
+                          {model.modelId}
+                        </p>
+                      </td>
+                      <td className="px-5 py-4 font-mono text-[11px] text-muted">
+                        {capabilities.mode ?? "-"}
+                      </td>
+                      <td className="px-5 py-4 font-mono text-xs text-muted">
+                        {capabilities.sourceVideoField || "-"}
+                        {capabilities.sourceVideoIsArray ? "[]" : ""}
+                      </td>
+                      <td className="px-5 py-4">
+                        <div className="flex flex-wrap gap-1">
+                          {aspectRatios.length > 0 && (
+                            <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-muted">
+                              {aspectRatios.join(" / ")}
+                            </span>
+                          )}
+                          {resolutions.length > 0 && (
+                            <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-muted">
+                              {resolutions.join(" / ")}
+                            </span>
+                          )}
+                          {durations.length > 0 && (
+                            <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-muted">
+                              {durations.join(" / ")}s
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-5 py-4">
+                        <button
+                          onClick={() => void toggleStatus(model)}
+                          className={`rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider transition-colors ${
+                            model.isActive
+                              ? "border-accent/30 bg-accent/10 text-accent"
+                              : "border-line bg-surface-2 text-faint"
+                          }`}
+                        >
+                          {model.isActive ? "ACTIVE" : "INACTIVE"}
+                        </button>
+                      </td>
+                      <td className="px-5 py-4 text-right">
+                        <button
+                          onClick={() => openEdit(model)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:border-line-strong hover:text-foreground"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          Edit
+                        </button>
+                      </td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>

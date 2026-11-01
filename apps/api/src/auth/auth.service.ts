@@ -2,7 +2,7 @@
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service.js";
 import type { TokenVerifier } from "./token-verifier.interface.js";
-import { Role, Status } from "@prisma/client";
+import { Role, Status } from "@repo/shared";
 
 @Injectable()
 export class AuthService {
@@ -45,3 +45,4 @@ export class AuthService {
     return { profile, emailVerified };
   }
 }
+

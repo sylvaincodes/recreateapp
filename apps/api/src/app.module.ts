@@ -5,9 +5,15 @@ import { PrismaModule } from "./prisma/prisma.module.js";
 import { AuthModule } from "./auth/auth.module.js";
 import { UsersModule } from "./users/users.module.js";
 import { HealthController } from "./health/health.controller.js";
-import { ProviderModelsModule } from "./provider-models/provider-models.module.js";
-import { StorageModule } from "./storage/storage.module.js";
 import { TemplatesModule } from "./templates/templates.module.js";
+import { ModelsModule } from "./models/models.module.js";
+import { PricesModule } from "./prices/prices.module.js";
+import { CategoriesModule } from "./categories/categories.module.js";
+import { CreditTiersModule } from "./credit-tiers/credit-tiers.module.js";
+import { AssetsModule } from "./assets/assets.module.js";
+import { AuditLogsModule } from "./audit-logs/audit-logs.module.js";
+import { StorageModule } from "./storage/storage.module.js";
+import { AdminModule } from "./admin/admin.module.js";
 
 @Module({
   imports: [
@@ -15,9 +21,15 @@ import { TemplatesModule } from "./templates/templates.module.js";
     PrismaModule,
     AuthModule,
     UsersModule,
-    ProviderModelsModule,
-    StorageModule,
     TemplatesModule,
+    ModelsModule,
+    PricesModule,
+    CategoriesModule,
+    CreditTiersModule,
+    AssetsModule,
+    AuditLogsModule,
+    StorageModule,
+    AdminModule,
   ],
   controllers: [HealthController],
   providers: [],

@@ -21,8 +21,13 @@ export const envSchema = z.object({
   R2_ACCOUNT_ID: optionalEnv,
   R2_ACCESS_KEY_ID: optionalEnv,
   R2_SECRET_ACCESS_KEY: optionalEnv,
+  R2_ENDPOINT: optionalEnv,
   R2_BUCKET: optionalEnv,
+  R2_PUBLIC_BUCKET: optionalEnv,
   R2_PUBLIC_BASE_URL: optionalUrlEnv,
+  R2_PUBLIC_URL: optionalUrlEnv,
+  STORAGE_PROVIDER: optionalEnv,
+  LOCAL_STORAGE_DIR: optionalEnv,
 });
 
 export type Env = z.infer<typeof envSchema>;

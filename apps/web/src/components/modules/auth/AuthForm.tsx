@@ -85,15 +85,10 @@ export function AuthForm({
   }, [email, password])
 
   const handleSocialSignIn = (provider: string) => {
-    window.location.href = `/api/auth/sign-in/${provider}?callbackURL=${encodeURIComponent(resolvedNext())}`
-  }
-
-  const createProfile = async () => {
-    try {
-      await api.admin.me()
-    } catch {
-      // Profile creation will be retried on the next authenticated API call
-    }
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- OAuth handoff requires a full navigation
+    window.location.assign(
+      `/api/auth/sign-in/${provider}?callbackURL=${encodeURIComponent(resolvedNext())}`,
+    )
   }
 
   const finishSignIn = async () => {
@@ -155,7 +150,7 @@ export function AuthForm({
         return
       }
 
-      const { data, error: err } = await authClient.signIn.email({
+      const { error: err } = await authClient.signIn.email({
         email,
         password,
         callbackURL: resolvedNext(),
@@ -181,7 +176,7 @@ export function AuthForm({
     setLoading(true)
 
     try {
-      const { error: err } = await (authClient.emailOtp as any).verifyEmail({
+      const { error: err } = await authClient.emailOtp.verifyEmail({
         email,
         otp,
       })
@@ -215,14 +210,6 @@ export function AuthForm({
       setError("Failed to resend verification email. Please try again.")
     } finally {
       setLoading(false)
-    }
-  }
-
-  const handleSignOut = async () => {
-    await authClient.signOut()
-    api.signOut()
-    if (typeof window !== "undefined") {
-      window.location.href = "/"
     }
   }
 
@@ -520,14 +507,6 @@ export function AuthForm({
             >
               {mode === "signup" ? "Already have an account? Sign in" : "Don't have an account? Sign up"}
             </button>
-            {/* {mode === "signin" && (
-              <button
-                onClick={handleSignOut}
-                className="text-xs text-muted hover:text-red-400 transition-colors"
-              >
-                Sign out
-              </button>
-            )} */}
           </div>
         </>
       )}

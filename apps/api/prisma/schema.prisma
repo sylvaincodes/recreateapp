@@ -1,7 +1,9 @@
 // prisma/schema.prisma
-// Single M1 model: Profile.
-// Auth (users, sessions, passwords, social login) is owned by Neon Auth (Managed Better Auth).
-// This schema only tracks application-level roles and status per authenticated user.
+// Neon + Prisma ORM + ESM setup.
+//
+// Runtime: Prisma Client uses the pooled DATABASE_URL via @prisma/adapter-neon.
+// CLI (migrations): reads the direct DIRECT_URL from this config.
+// Docs: https://www.prisma.io/docs/orm/v6/overview/databases/neon
 
 generator client {
   provider = "prisma-client-js"
@@ -11,6 +13,196 @@ datasource db {
   provider = "postgresql"
 }
 
+// ============================================================================
+// Profile — Neon Auth user mapping
+// ============================================================================
+model Profile {
+  id        String   @id @default(uuid())
+  authUserId String  @unique
+  email      String
+  role       Role     @default(USER)
+  status     Status   @default(ACTIVE)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([authUserId])
+  @@index([email])
+}
+
+// ============================================================================
+// Model — video generation model registry
+// ============================================================================
+model Model {
+  id            String   @id @default(uuid())
+  providerKey   String
+  modelId       String
+  displayName   String
+  capabilities  Json
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  templates     TemplateVersion[]
+  prices        ModelPrice[]
+
+  @@unique([providerKey, modelId])
+}
+
+// ============================================================================
+// ModelPrice — versioned per-second pricing by resolution/audio (append-only)
+// ============================================================================
+model ModelPrice {
+  id            String   @id @default(uuid())
+  modelId       String
+  model         Model    @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  effectiveFrom DateTime
+  resolution    String
+  audio         Boolean  @default(false)
+  pricePerMicros Int
+  createdAt     DateTime @default(now())
+
+  @@unique([modelId, resolution, audio, effectiveFrom])
+}
+
+// ============================================================================
+// CreditTier — editable credit tier definitions
+// ============================================================================
+model CreditTier {
+  id          String   @id @default(uuid())
+  name        String
+  credits     Int
+  effectiveFrom DateTime @default(now())
+  createdAt   DateTime @default(now())
+}
+
+// ============================================================================
+// Category — template categories
+// ============================================================================
+model Category {
+  id        String   @id @default(uuid())
+  slug      String   @unique
+  name      String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  templates Template[]
+}
+
+// ============================================================================
+// Asset — user uploads (previews, posters, outputs)
+// ============================================================================
+model Asset {
+  id            String   @id @default(uuid())
+  owner         String   // authUserId — Neon Auth sub
+  kind          AssetKind
+  bucket        AssetBucket
+  storageKey    String
+  mimeType      String
+  size          Int
+  moderationStatus AssetModerationStatus @default(PENDING)
+  createdAt     DateTime @default(now())
+}
+
+// ============================================================================
+// AuditLog — append-only audit trail
+// ============================================================================
+model AuditLog {
+  id        String   @id @default(uuid())
+  actor     String   // authUserId
+  action    String
+  entity    String
+  entityId  String
+  before    Json?
+  after     Json?
+  createdAt DateTime @default(now())
+}
+
+// ============================================================================
+// Template — admin-created video templates
+// ============================================================================
+model Template {
+  id                String   @id @default(uuid())
+  slug              String   @unique
+  categoryId        String?
+  category          Category?   @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  status            TemplateStatus    @default(DRAFT)
+  featured          Boolean           @default(false)
+  publishedVersionId String?           @unique
+  draftVersionId    String?           @unique
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  publishedVersion TemplateVersion?   @relation("PublishedVersion", fields: [publishedVersionId], references: [id], onDelete: SetNull)
+  draftVersion     TemplateVersion?   @relation("DraftVersion", fields: [draftVersionId], references: [id], onDelete: SetNull)
+  versions         TemplateVersion[] @relation("TemplateVersions")
+
+  @@index([status, createdAt])
+}
+
+// ============================================================================
+// TemplateVersion — immutable version of a template
+// ============================================================================
+model TemplateVersion {
+  id                String   @id @default(uuid())
+  templateId        String
+  template          Template   @relation("TemplateVersions", fields: [templateId], references: [id], onDelete: Cascade)
+  versionNumber     Int
+  state             TemplateVersionState @default(DRAFT)
+  name              String
+  description       String?
+  aspectRatio       String
+  durationSec       Int
+  resolution        String
+  modelId           String
+  model             Model    @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  promptTemplate    String
+  negativePrompt    String?
+  modelParams       Json?
+  creditTier        CreditTierName
+  creditCostOverride Int?
+  accessLevel       AccessLevel @default(FREE)
+  previewAssetId    String?
+  posterAssetId     String?
+  estimatedProviderCostMicros Int
+  createdBy         String
+  createdAt         DateTime @default(now())
+  publishedAt       DateTime?
+
+  inputs            TemplateInput[]
+
+  publishedFor      Template?   @relation("PublishedVersion")
+  draftFor          Template?   @relation("DraftVersion")
+
+  @@unique([templateId, versionNumber])
+  @@index([templateId, state])
+}
+
+// ============================================================================
+// TemplateInput — input definitions for a template version
+// ============================================================================
+model TemplateInput {
+  id                String   @id @default(uuid())
+  templateVersionId String
+  templateVersion   TemplateVersion @relation(fields: [templateVersionId], references: [id], onDelete: Cascade)
+  key               String
+  type              TemplateInputType
+  label             String
+  helpText          String?
+  required          Boolean   @default(true)
+  config            Json?
+  mapsTo            TemplateMapsTo
+  slot              Int?
+  promptHint        String?
+  sortOrder         Int       @default(0)
+
+  @@unique([templateVersionId, key])
+  @@index([templateVersionId, sortOrder])
+}
+
+// ============================================================================
+// Enums
+// ============================================================================
 enum Role {
   USER
   TEMPLATE_EDITOR
@@ -25,19 +217,14 @@ enum Status {
   BANNED
 }
 
-enum ProviderModelStatus {
-  ACTIVE
-  INACTIVE
-}
-
-enum TemplateMode {
-  TEXT_TO_VIDEO
-  IMAGE_TO_VIDEO
-  VIDEO_TO_VIDEO
-  REFERENCE_TO_VIDEO
-}
-
 enum TemplateStatus {
+  DRAFT
+  TESTING
+  PUBLISHED
+  ARCHIVED
+}
+
+enum TemplateVersionState {
   DRAFT
   PUBLISHED
   ARCHIVED
@@ -49,112 +236,51 @@ enum TemplateInputType {
   SELECT
   NUMBER
   TOGGLE
-  AUDIO
 }
 
-model Profile {
-  id         String   @id @default(uuid())
-  authUserId String   @unique
-  email      String
-  role       Role     @default(USER)
-  status     Status   @default(ACTIVE)
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
-
-  @@index([authUserId])
-  @@index([email])
+enum TemplateMapsTo {
+  PROMPT_TEXT
+  REFERENCE_IMAGE
+  START_FRAME
+  END_FRAME
+  MODEL_PARAM
 }
 
-model ProviderModel {
-  id                  String              @id @default(uuid())
-  providerKey         String              @default("FAL")
-  displayName         String
-  modelId             String
-  mode                TemplateMode        @default(VIDEO_TO_VIDEO)
-  status              ProviderModelStatus @default(ACTIVE)
-  promptField         String              @default("prompt")
-  sourceVideoField    String?             @default("video_url")
-  sourceVideoIsArray  Boolean             @default(false)
-  negativePromptField String?
-  aspectRatioField    String?
-  durationField       String?
-  durationValueType   String              @default("number")
-  resolutionField     String?
-  aspectRatiosJson    Json?
-  durationsJson       Json?
-  resolutionsJson     Json?
-  extraParamsJson     Json?
-  docsUrl             String?
-  notes               String?
-  createdAt           DateTime            @default(now())
-  updatedAt           DateTime            @updatedAt
-
-  @@unique([providerKey, modelId])
-  @@index([mode, status])
+enum AssetKind {
+  PREVIEW
+  POSTER
+  OUTPUT
+  THUMBNAIL
 }
 
-model Template {
-  id                 String            @id @default(uuid())
-  slug               String            @unique
-  category           String?
-  status             TemplateStatus    @default(DRAFT)
-  publishedVersionId String?           @unique
-  publishedVersion   TemplateVersion?  @relation("PublishedVersion", fields: [publishedVersionId], references: [id], onDelete: SetNull)
-  versions           TemplateVersion[] @relation("TemplateVersions")
-  createdAt          DateTime          @default(now())
-  updatedAt          DateTime          @updatedAt
-
-  @@index([status, createdAt])
+enum AssetBucket {
+  PUBLIC
+  PRIVATE
 }
 
-model TemplateVersion {
-  id                   String          @id @default(uuid())
-  templateId           String
-  template             Template        @relation("TemplateVersions", fields: [templateId], references: [id], onDelete: Cascade)
-  versionNumber        Int
-  name                 String
-  description          String?
-  providerKey          String          @default("FAL")
-  modelId              String
-  mode                 TemplateMode    @default(VIDEO_TO_VIDEO)
-  sourceVideoUrl       String?
-  previewVideoUrl      String?
-  posterUrl            String?
-  aspectRatio          String          @default("9:16")
-  durationSeconds      Int             @default(10)
-  creditCost           Int             @default(10)
-  promptTemplate       String
-  negativePrompt       String?
-  settingsJson         Json?
-  inputSchemaJson      Json?
-  providerBindingsJson Json?
-  status               TemplateStatus  @default(DRAFT)
-  publishedAt          DateTime?
-  inputs               TemplateInput[]
-  publishedFor         Template?       @relation("PublishedVersion")
-  createdAt            DateTime        @default(now())
-  updatedAt            DateTime        @updatedAt
-
-  @@unique([templateId, versionNumber])
-  @@index([templateId, versionNumber])
-  @@index([status])
+enum AssetModerationStatus {
+  PENDING
+  APPROVED
+  REJECTED
 }
 
-model TemplateInput {
-  id                String            @id @default(uuid())
-  templateVersionId String
-  templateVersion   TemplateVersion   @relation(fields: [templateVersionId], references: [id], onDelete: Cascade)
-  key               String
-  type              TemplateInputType
-  label             String
-  helpText          String?
-  required          Boolean           @default(true)
-  sortOrder         Int               @default(0)
-  configJson        Json?
-  mapsToJson        Json?
-  createdAt         DateTime          @default(now())
-  updatedAt         DateTime          @updatedAt
-
-  @@unique([templateVersionId, key])
-  @@index([templateVersionId, sortOrder])
+enum CreditTierName {
+  LITE
+  STANDARD
+  PREMIUM
+  ULTRA
 }
+
+enum AccessLevel {
+  FREE
+  PAID
+}
+
+
+
+
+
+
+
+
+

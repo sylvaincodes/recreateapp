@@ -85,7 +85,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       // Always clear local state and leave the dashboard below.
     } finally {
       api.signOut()
-      window.location.assign("/auth/signin")
+      router.replace("/auth/signin")
     }
   }
 

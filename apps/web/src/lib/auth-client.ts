@@ -51,11 +51,19 @@ type AuthClientShape = {
       email: string;
       type: string;
     }) => Promise<{ data?: unknown; error?: unknown }>;
+    verifyEmail: (data: {
+      email: string;
+      otp: string;
+    }) => Promise<{
+      data?: unknown;
+      error?: { message?: string; status?: number };
+    }>;
   };
 };
 
 export const authClient = createAuthClient(
   NEON_AUTH_BASE_URL,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Neon auth config omits fetchOptions
   { fetchOptions: { credentials: "include" } } as any
 ) as unknown as AuthClientShape;
 

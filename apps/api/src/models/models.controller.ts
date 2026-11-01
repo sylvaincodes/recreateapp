@@ -1,0 +1,54 @@
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Delete,
+  Body,
+  Param,
+  UseGuards,
+  Query,
+  ParseUUIDPipe,
+} from "@nestjs/common";
+import { ModelsService } from "./models.service.js";
+import type {
+  CreateModelInput,
+  UpdateModelInput,
+  ProviderModelResponse,
+} from "@repo/shared";
+import { AuthGuard } from "../auth/auth.guard.js";
+import { RolesGuard } from "../auth/roles.guard.js";
+import { Roles } from "../auth/roles.guard.js";
+
+@Controller("admin/models")
+@UseGuards(AuthGuard, RolesGuard)
+@Roles("ADMIN")
+export class ModelsController {
+  constructor(private readonly modelsService: ModelsService) {}
+
+  @Get()
+  async getAll() {
+    return this.modelsService.getAll();
+  }
+
+  @Get(":id")
+  async getById(@Param("id", new ParseUUIDPipe()) id: string) {
+    return this.modelsService.getById(id);
+  }
+
+  @Post()
+  async create(@Body() dto: CreateModelInput) {
+    return this.modelsService.create(dto);
+  }
+
+  @Put(":id")
+  async update(@Param("id", new ParseUUIDPipe()) id: string, @Body() dto: UpdateModelInput) {
+    return this.modelsService.update(id, dto);
+  }
+
+  @Delete(":id")
+  async delete(@Param("id", new ParseUUIDPipe()) id: string) {
+    await this.modelsService.delete(id);
+    return { message: "Model deleted" };
+  }
+}

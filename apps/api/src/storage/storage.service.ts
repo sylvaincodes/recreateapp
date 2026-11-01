@@ -4,6 +4,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { AssetKind } from "@prisma/client";
 import {
   HeadObjectCommand,
   PutObjectCommand,
@@ -12,6 +13,7 @@ import {
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "node:crypto";
 import { extname } from "node:path";
+import { PrismaService } from "../prisma/prisma.service.js";
 import type {
   CompleteUploadDto,
   PresignUploadDto,
@@ -41,7 +43,10 @@ function sanitizeFileName(fileName: string) {
 export class StorageService {
   private client?: S3Client;
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   private getConfig(): R2Config {
     const accountId = this.config.get<string>("R2_ACCOUNT_ID");
@@ -92,6 +97,14 @@ export class StorageService {
       .join("/")}`;
   }
 
+  publicUrlForKey(key: string) {
+    return this.publicUrl(this.getConfig(), key);
+  }
+
+  private assetKindForKey(key: string): AssetKind {
+    return key.startsWith("poster/") ? AssetKind.POSTER : AssetKind.PREVIEW;
+  }
+
   async presign(input: PresignUploadDto) {
     const config = this.getConfig();
     const now = new Date();
@@ -118,8 +131,11 @@ export class StorageService {
     };
   }
 
-  async complete(input: CompleteUploadDto) {
+  async complete(input: CompleteUploadDto, owner: string) {
     const config = this.getConfig();
+
+    let size: number | null = null;
+    let contentType: string | null = null;
 
     try {
       const head = await this.getClient(config).send(
@@ -128,15 +144,35 @@ export class StorageService {
           Key: input.key,
         }),
       );
-
-      return {
-        key: input.key,
-        publicUrl: this.publicUrl(config, input.key),
-        size: head.ContentLength ?? null,
-        contentType: head.ContentType ?? null,
-      };
+      size = head.ContentLength ?? null;
+      contentType = head.ContentType ?? null;
     } catch {
       throw new NotFoundException("Uploaded object was not found");
     }
+
+    const existing = await this.prisma.asset.findFirst({
+      where: { storageKey: input.key },
+    });
+
+    const asset =
+      existing ??
+      (await this.prisma.asset.create({
+        data: {
+          owner,
+          kind: this.assetKindForKey(input.key),
+          bucket: "PUBLIC",
+          storageKey: input.key,
+          mimeType: contentType ?? "application/octet-stream",
+          size: size ?? 0,
+        },
+      }));
+
+    return {
+      assetId: asset.id,
+      key: asset.storageKey,
+      publicUrl: this.publicUrl(config, asset.storageKey),
+      size,
+      contentType,
+    };
   }
 }

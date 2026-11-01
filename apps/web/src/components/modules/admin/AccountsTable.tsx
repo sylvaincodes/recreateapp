@@ -1,14 +1,13 @@
 "use client"
 
-import Link from "next/link"
-import type { AdminUser } from "@repo/shared"
+import type { AdminSession, AdminUser } from "@repo/shared"
 
 interface AccountsTableProps {
-  session: any
+  session: AdminSession | null
   users: AdminUser[]
 }
 
-export function AccountsTable({ session, users }: AccountsTableProps) {
+export function AccountsTable({ users }: AccountsTableProps) {
   return (
     <div className="space-y-8 pb-16">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">

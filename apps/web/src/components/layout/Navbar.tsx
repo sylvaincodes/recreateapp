@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { useState } from "react"
 import { Menu, LogOut } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -29,6 +30,7 @@ export function Navbar({
 }: {
   session?: Session;
 }) {
+  const router = useRouter()
   const [open, setOpen] = useState(false)
   const isAdmin = !!session
 
@@ -36,9 +38,7 @@ export function Navbar({
     await authClient.signOut()
     api.signOut()
     setOpen(false)
-    if (typeof window !== "undefined") {
-      window.location.href = "/"
-    }
+    router.push("/")
   }
 
   return (

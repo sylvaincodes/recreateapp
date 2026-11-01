@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { LogOut, Shield, UserRound } from "lucide-react"
 import { api, type Me } from "@/lib/api"
 import { authClient } from "@/lib/auth-client"
@@ -9,6 +10,7 @@ import { authClient } from "@/lib/auth-client"
 const SIGN_OUT_TIMEOUT_MS = 4_000
 
 export function SettingsPanel({ profile }: { profile: Me | null }) {
+  const router = useRouter()
   const [signingOut, setSigningOut] = useState(false)
 
   const handleSignOut = async () => {
@@ -22,7 +24,7 @@ export function SettingsPanel({ profile }: { profile: Me | null }) {
       // Always clear local state and leave the dashboard below.
     } finally {
       api.signOut()
-      window.location.assign("/auth/signin")
+      router.replace("/auth/signin")
     }
   }
 

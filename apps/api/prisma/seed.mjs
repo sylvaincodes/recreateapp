@@ -209,25 +209,36 @@ const models = [
   },
 ];
 
-for (const model of models) {
-  const {
-    aspectRatios,
-    durations,
-    resolutions,
-    extraParams,
-    ...fields
-  } = model;
+function toCapabilities(model) {
+  return {
+    mode: model.mode ?? "VIDEO_TO_VIDEO",
+    promptField: model.promptField ?? "prompt",
+    sourceVideoField: model.sourceVideoField ?? "video_url",
+    sourceVideoIsArray: model.sourceVideoIsArray ?? false,
+    negativePromptField: model.negativePromptField ?? null,
+    aspectRatioField: model.aspectRatioField ?? null,
+    durationField: model.durationField ?? null,
+    durationValueType: model.durationValueType ?? "number",
+    resolutionField: model.resolutionField ?? null,
+    aspectRatios: model.aspectRatios ?? [],
+    durations: model.durations ?? [],
+    resolutions: model.resolutions ?? [],
+    extraParams: model.extraParams ?? null,
+    docsUrl: model.docsUrl ?? null,
+    notes: model.notes ?? null,
+  };
+}
 
+for (const model of models) {
   const data = {
-    ...fields,
-    status: "ACTIVE",
-    aspectRatiosJson: aspectRatios ?? [],
-    durationsJson: durations ?? [],
-    resolutionsJson: resolutions ?? [],
-    extraParamsJson: extraParams ?? null,
+    providerKey: model.providerKey,
+    modelId: model.modelId,
+    displayName: model.displayName,
+    capabilities: toCapabilities(model),
+    isActive: true,
   };
 
-  await prisma.providerModel.upsert({
+  await prisma.model.upsert({
     where: {
       providerKey_modelId: {
         providerKey: model.providerKey,

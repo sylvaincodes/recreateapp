@@ -1,15 +1,14 @@
 "use client"
 
-import Link from "next/link"
 import { useState } from "react"
-import type { AdminGeneration } from "@repo/shared"
+import type { AdminGeneration, AdminSession } from "@repo/shared"
 
 interface GenerationsTableProps {
-  session: any
+  session: AdminSession | null
   generations: AdminGeneration[]
 }
 
-export function GenerationsTable({ session, generations }: GenerationsTableProps) {
+export function GenerationsTable({ generations }: GenerationsTableProps) {
   const [filter, setFilter] = useState<"ALL" | "COMPLETED" | "PROCESSING" | "FAILED">("ALL")
   const [selectedVideo, setSelectedVideo] = useState<string | null>(null)
 
@@ -56,7 +55,7 @@ export function GenerationsTable({ session, generations }: GenerationsTableProps
 
       {filteredGenerations.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-line p-12 text-center text-sm text-muted">
-          No generations found for filter "{filter}".
+          No generations found for filter &quot;{filter}&quot;.
         </div>
       ) : (
         <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-sm">
