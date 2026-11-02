@@ -21,14 +21,17 @@ export class StorageController {
   constructor(private readonly storage: StorageService) {}
 
   @Post("presign")
-  presign(@Body() body: unknown) {
+  presign(
+    @Body() body: unknown,
+    @Req() req: { profile: { authUserId: string } },
+  ) {
     const parsed = presignUploadSchema.safeParse(body);
     if (!parsed.success) {
       throw new BadRequestException(
         parsed.error.issues.map((issue) => issue.message).join(", "),
       );
     }
-    return this.storage.presign(parsed.data);
+    return this.storage.presign(parsed.data, req.profile.authUserId);
   }
 
   @Post("complete")

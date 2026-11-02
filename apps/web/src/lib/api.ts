@@ -47,22 +47,49 @@ export interface UploadPresignRequest {
 
 export type AdminAsset = Asset & { publicUrl: string | null }
 
+export interface ApiIssue {
+  path: string
+  message: string
+  code?: string
+}
+
 export class ApiError extends Error {
   status: number
+  issues: ApiIssue[]
+  suggestion?: string
 
-  constructor(status: number, message?: string) {
+  constructor(
+    status: number,
+    message?: string,
+    extras: { issues?: ApiIssue[]; suggestion?: string } = {},
+  ) {
     super(message || `API error: ${status}`)
     this.name = "ApiError"
     this.status = status
+    this.issues = extras.issues ?? []
+    this.suggestion = extras.suggestion
   }
+}
+
+function fallbackMessage(status: number): string {
+  if (status === 408) return "The request timed out. Please try again."
+  if (status === 0) return "Could not connect to the API. Please try again."
+  if (status === 409) return "That value is already in use."
+  if (status === 503) return "The service is temporarily unavailable."
+  return `API error: ${status}`
 }
 
 async function toApiError(res: Response): Promise<ApiError> {
   const text = await res.text().catch(() => "")
-  if (!text) return new ApiError(res.status)
+  if (!text) return new ApiError(res.status, fallbackMessage(res.status))
 
   try {
-    const body = JSON.parse(text) as { message?: unknown; error?: unknown }
+    const body = JSON.parse(text) as {
+      message?: unknown
+      error?: unknown
+      issues?: unknown
+      suggestion?: unknown
+    }
     const message =
       typeof body.message === "string"
         ? body.message
@@ -71,7 +98,34 @@ async function toApiError(res: Response): Promise<ApiError> {
           : typeof body.error === "string"
             ? body.error
             : ""
-    if (message) return new ApiError(res.status, message.slice(0, 500))
+    const issues: ApiIssue[] = Array.isArray(body.issues)
+      ? body.issues
+          .filter(
+            (issue): issue is { path?: unknown; message?: unknown; code?: unknown } =>
+              typeof issue === "object" && issue !== null,
+          )
+          .map((issue) => ({
+            path: typeof issue.path === "string" ? issue.path : "",
+            message:
+              typeof issue.message === "string"
+                ? issue.message
+                : "Invalid value",
+            code: typeof issue.code === "string" ? issue.code : undefined,
+          }))
+      : []
+    const suggestion =
+      typeof body.suggestion === "string" ? body.suggestion : undefined
+
+    if (message || issues.length > 0) {
+      return new ApiError(
+        res.status,
+        (message || issues[0]?.message || fallbackMessage(res.status)).slice(
+          0,
+          500,
+        ),
+        { issues, suggestion },
+      )
+    }
   } catch {
     // Fall through to the raw response body.
   }

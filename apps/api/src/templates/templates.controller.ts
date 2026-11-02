@@ -10,13 +10,17 @@ import {
   UseGuards
 } from "@nestjs/common";
 import { ApiOperation } from "@nestjs/swagger";
-import type {
-  CreateTemplateInput,
-  PublishTemplateInput,
-  UpdateTemplateInput,
+import {
+  createTemplateSchema,
+  publishTemplateSchema,
+  updateTemplateSchema,
+  type CreateTemplateInput,
+  type PublishTemplateInput,
+  type UpdateTemplateInput,
 } from "@repo/shared";
 import { AuthGuard } from "../auth/auth.guard.js";
 import { Roles, RolesGuard } from "../auth/roles.guard.js";
+import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
 import { TemplatesService } from "./templates.service.js";
 
 @Controller("admin/templates")
@@ -39,13 +43,18 @@ export class TemplatesController {
 
   @Post()
   @ApiOperation({ summary: "Create template" })
-  async create(@Body() dto: CreateTemplateInput) {
+  async create(
+    @Body(new ZodValidationPipe(createTemplateSchema)) dto: CreateTemplateInput,
+  ) {
     return this.templatesService.createTemplate(dto.createdBy || "system", dto);
   }
 
   @Put(":id")
   @ApiOperation({ summary: "Update template (draft only)" })
-  async update(@Param("id", new ParseUUIDPipe()) id: string, @Body() dto: UpdateTemplateInput) {
+  async update(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Body(new ZodValidationPipe(updateTemplateSchema)) dto: UpdateTemplateInput,
+  ) {
     return this.templatesService.updateTemplate(id, dto);
   }
 
@@ -58,7 +67,10 @@ export class TemplatesController {
 
   @Post(":id/publish")
   @ApiOperation({ summary: "Publish template" })
-  async publish(@Param("id", new ParseUUIDPipe()) id: string, @Body() dto: PublishTemplateInput) {
+  async publish(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Body(new ZodValidationPipe(publishTemplateSchema)) dto: PublishTemplateInput,
+  ) {
     return this.templatesService.publishTemplate(id, dto);
   }
 

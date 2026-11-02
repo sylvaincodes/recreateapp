@@ -10,10 +10,24 @@ import {
 export class ModelsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getAll() {
-    return this.prisma.model.findMany({
+  async getAll(params?: { status?: string; mode?: string }) {
+    const status = params?.status?.toUpperCase();
+    const models = await this.prisma.model.findMany({
+      where:
+        status === "ACTIVE"
+          ? { isActive: true }
+          : status === "INACTIVE"
+            ? { isActive: false }
+            : undefined,
       orderBy: { createdAt: "desc" },
     });
+
+    if (!params?.mode) return models;
+
+    return models.filter(
+      (model) =>
+        (model.capabilities as { mode?: string } | null)?.mode === params.mode,
+    );
   }
 
   async getById(id: string) {

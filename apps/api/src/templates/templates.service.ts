@@ -1,23 +1,35 @@
-import { Injectable, NotFoundException, BadRequestException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditLogsService } from "../audit-logs/audit-logs.service.js";
-import type {
-  AdminTemplate,
-  AdminTemplateVersion,
-  CreateTemplateInput,
-  CreditTierName,
-  PublishTemplateInput,
-  TemplateVersionState,
-  UpdateTemplateInput,
+import {
+  isReservedSlug,
+  normalizeSlug,
+  suggestSlug,
+  validateTemplateBindings,
+  type AdminTemplate,
+  type AdminTemplateVersion,
+  type CreateTemplateInput,
+  type CreditTierName,
+  type ModelCapabilities,
+  type PromptBindingInput,
+  type PublishTemplateInput,
+  type TemplateVersionState,
+  type UpdateTemplateInput,
 } from "@repo/shared";
 
-const MAPS_TO: Record<string, "PROMPT_TEXT" | "REFERENCE_IMAGE" | "START_FRAME" | "END_FRAME" | "MODEL_PARAM"> = {
-  prompt_text: "PROMPT_TEXT",
-  reference_image: "REFERENCE_IMAGE",
-  start_frame: "START_FRAME",
-  end_frame: "END_FRAME",
-  model_param: "MODEL_PARAM",
-};
+function isUniqueConstraintError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: string }).code === "P2002"
+  );
+}
 
 @Injectable()
 export class TemplatesService {
@@ -34,90 +46,115 @@ export class TemplatesService {
       throw new NotFoundException(`Model ${dto.modelId} not found or inactive`);
     }
 
-    if (dto.previewAssetId) {
-      const preview = await this.prisma.asset.findUnique({
-        where: { id: dto.previewAssetId },
-      });
-      if (!preview || preview.kind !== "PREVIEW" || preview.bucket !== "PUBLIC") {
-        throw new BadRequestException("Invalid preview asset");
-      }
-    }
-    if (dto.posterAssetId) {
-      const poster = await this.prisma.asset.findUnique({
-        where: { id: dto.posterAssetId },
-      });
-      if (!poster || poster.kind !== "POSTER" || poster.bucket !== "PUBLIC") {
-        throw new BadRequestException("Invalid poster asset");
-      }
-    }
+    await this.assertAssets(dto.previewAssetId, dto.posterAssetId);
 
-    const published = dto.publishImmediately;
-    const state: TemplateVersionState = published ? "PUBLISHED" : "DRAFT";
+    const slug = normalizeSlug(dto.slug || dto.name);
+    if (isReservedSlug(slug)) {
+      throw new BadRequestException(`Slug "${slug}" is reserved`);
+    }
+    await this.ensureSlugAvailable(slug);
 
-    const template = await this.prisma.template.create({
-      data: {
-        slug: dto.slug,
-        categoryId: dto.categoryId,
-        status: published ? "PUBLISHED" : "DRAFT",
-      },
+    const published = dto.publishImmediately ?? false;
+    this.assertPromptBindings(
+      dto.promptTemplate,
+      dto.inputs,
+      model.capabilities as ModelCapabilities,
+    );
+    this.assertVersionConfig({
+      modelCapabilities: model.capabilities as ModelCapabilities,
+      aspectRatio: dto.aspectRatio,
+      durationSeconds: dto.durationSeconds,
+      resolution: dto.resolution,
     });
-
-    const version = await this.prisma.templateVersion.create({
-      data: {
-        templateId: template.id,
-        versionNumber: 1,
-        state,
-        name: dto.name,
-        description: dto.description,
-        aspectRatio: dto.aspectRatio,
-        durationSec: dto.durationSeconds,
-        resolution: dto.resolution ?? "1080p",
-        modelId: dto.modelId,
-        promptTemplate: dto.promptTemplate,
-        negativePrompt: dto.negativePrompt,
-        modelParams: {},
-        creditTier: dto.creditTier as CreditTierName,
-        creditCostOverride: dto.creditCostOverride ?? dto.creditCost ?? null,
-        accessLevel: dto.accessLevel ?? "FREE",
-        previewAssetId: dto.previewAssetId,
-        posterAssetId: dto.posterAssetId,
-        estimatedProviderCostMicros: dto.estimatedProviderCostMicros ?? 0,
-        createdBy: dto.createdBy ?? userId,
-        publishedAt: published ? new Date() : null,
-      },
-    });
-
-    for (const input of dto.inputs ?? []) {
-      await this.prisma.templateInput.create({
-        data: {
-          templateVersionId: version.id,
-          key: input.key,
-          type: input.type,
-          label: input.label,
-          helpText: input.helpText,
-          required: input.required,
-          sortOrder: input.sortOrder,
-          config: input.config,
-          mapsTo: MAPS_TO[input.mapsTo] ?? "PROMPT_TEXT",
-          slot: input.slot,
-          promptHint: input.promptHint,
-        },
-      });
-    }
 
     if (published) {
-      await this.prisma.template.update({
-        where: { id: template.id },
-        data: { publishedVersionId: version.id },
-      });
-    } else {
-      await this.prisma.template.update({
-        where: { id: template.id },
-        data: { draftVersionId: version.id },
-      });
+      this.assertPublishAssets(dto.previewAssetId, dto.posterAssetId);
     }
 
-    return this.getTemplate(template.id);
+    const state: TemplateVersionState = published ? "PUBLISHED" : "DRAFT";
+
+    let templateId: string;
+    try {
+      const template = await this.prisma.$transaction(async (tx) => {
+        const created = await tx.template.create({
+          data: {
+            slug,
+            categoryId: dto.categoryId || null,
+            status: published ? "PUBLISHED" : "DRAFT",
+          },
+        });
+
+        const version = await tx.templateVersion.create({
+          data: {
+            templateId: created.id,
+            versionNumber: 1,
+            state,
+            name: dto.name,
+            description: dto.description,
+            aspectRatio: dto.aspectRatio,
+            durationSec: dto.durationSeconds,
+            resolution: dto.resolution ?? "1080p",
+            modelId: dto.modelId,
+            promptTemplate: dto.promptTemplate,
+            negativePrompt: dto.negativePrompt,
+            modelParams: {},
+            creditTier: (dto.creditTier ?? "STANDARD") as CreditTierName,
+            creditCostOverride: dto.creditCostOverride ?? null,
+            accessLevel: dto.accessLevel ?? "FREE",
+            previewAssetId: dto.previewAssetId,
+            posterAssetId: dto.posterAssetId,
+            estimatedProviderCostMicros: dto.estimatedProviderCostMicros ?? 0,
+            createdBy: dto.createdBy ?? userId,
+            publishedAt: published ? new Date() : null,
+          },
+        });
+
+        if (dto.inputs.length > 0) {
+          await tx.templateInput.createMany({
+            data: dto.inputs.map((input) => ({
+              templateVersionId: version.id,
+              key: input.key,
+              type: input.type,
+              label: input.label,
+              helpText: input.helpText,
+              required: input.required,
+              sortOrder: input.sortOrder,
+              config: input.config,
+              mapsTo: input.mapsTo,
+              slot: input.slot,
+              promptHint: input.promptHint,
+            })),
+          });
+        }
+
+        await tx.template.update({
+          where: { id: created.id },
+          data: published
+            ? { publishedVersionId: version.id }
+            : { draftVersionId: version.id },
+        });
+
+        return created;
+      });
+
+      templateId = template.id;
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        throw this.slugConflict(slug);
+      }
+      throw error;
+    }
+
+    await this.auditLogsService.log(
+      userId,
+      "template.create",
+      "Template",
+      templateId,
+      undefined,
+      { slug, modelId: dto.modelId },
+    );
+
+    return this.getTemplate(templateId);
   }
 
   async getAllTemplates(): Promise<AdminTemplate[]> {
@@ -151,43 +188,143 @@ export class TemplatesService {
   async updateTemplate(id: string, dto: UpdateTemplateInput): Promise<AdminTemplate> {
     const template = await this.prisma.template.findUnique({
       where: { id },
-      include: { draftVersion: true },
+      include: { draftVersion: { include: { inputs: true } } },
     });
     if (!template) {
       throw new NotFoundException(`Template ${id} not found`);
     }
 
     if (template.status === "PUBLISHED") {
-      throw new BadRequestException("Cannot update a published template directly. Create a new version instead.");
+      throw new BadRequestException(
+        "Cannot update a published template directly. Create a new version instead.",
+      );
     }
 
-    await this.prisma.template.update({
-      where: { id },
-      data: {
-        ...(dto.slug !== undefined ? { slug: dto.slug } : {}),
-        ...(dto.categoryId !== undefined ? { categoryId: dto.categoryId } : {}),
-      },
+    let slug: string | undefined;
+    if (dto.slug !== undefined) {
+      slug = normalizeSlug(dto.slug);
+      if (isReservedSlug(slug)) {
+        throw new BadRequestException(`Slug "${slug}" is reserved`);
+      }
+      await this.ensureSlugAvailable(slug, id);
+    }
+
+    await this.assertAssets(dto.previewAssetId, dto.posterAssetId);
+
+    const effectiveModelId = dto.modelId ?? template.draftVersion?.modelId;
+    const model = effectiveModelId
+      ? await this.prisma.model.findUnique({ where: { id: effectiveModelId } })
+      : null;
+    if (!model || !model.isActive) {
+      throw new BadRequestException(
+        `Model ${effectiveModelId ?? "(missing)"} not found or inactive`,
+      );
+    }
+
+    const capabilities = model.capabilities as ModelCapabilities;
+    const effectivePrompt =
+      dto.promptTemplate ?? template.draftVersion?.promptTemplate ?? "";
+    const effectiveInputs: PromptBindingInput[] = (
+      dto.inputs ??
+      template.draftVersion?.inputs ??
+      []
+    ).map((input) => ({
+      key: input.key,
+      type: input.type,
+      mapsTo: input.mapsTo,
+      slot: input.slot,
+    }));
+    this.assertPromptBindings(effectivePrompt, effectiveInputs, capabilities);
+    this.assertVersionConfig({
+      modelCapabilities: capabilities,
+      aspectRatio: dto.aspectRatio ?? template.draftVersion?.aspectRatio,
+      durationSeconds: dto.durationSeconds ?? template.draftVersion?.durationSec,
+      resolution: dto.resolution ?? template.draftVersion?.resolution,
     });
 
-    if (template.draftVersionId) {
-      await this.prisma.templateVersion.update({
-        where: { id: template.draftVersionId },
-        data: {
-          ...(dto.name !== undefined ? { name: dto.name } : {}),
-          ...(dto.description !== undefined ? { description: dto.description } : {}),
-          ...(dto.modelId !== undefined ? { modelId: dto.modelId } : {}),
-          ...(dto.aspectRatio !== undefined ? { aspectRatio: dto.aspectRatio } : {}),
-          ...(dto.durationSeconds !== undefined ? { durationSec: dto.durationSeconds } : {}),
-          ...(dto.resolution !== undefined ? { resolution: dto.resolution } : {}),
-          ...(dto.promptTemplate !== undefined ? { promptTemplate: dto.promptTemplate } : {}),
-          ...(dto.negativePrompt !== undefined ? { negativePrompt: dto.negativePrompt } : {}),
-          ...(dto.creditTier !== undefined ? { creditTier: dto.creditTier as CreditTierName } : {}),
-          ...(dto.creditCostOverride !== undefined ? { creditCostOverride: dto.creditCostOverride } : {}),
-          ...(dto.accessLevel !== undefined ? { accessLevel: dto.accessLevel } : {}),
-          ...(dto.previewAssetId !== undefined ? { previewAssetId: dto.previewAssetId } : {}),
-          ...(dto.posterAssetId !== undefined ? { posterAssetId: dto.posterAssetId } : {}),
-        },
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.template.update({
+          where: { id },
+          data: {
+            ...(slug !== undefined ? { slug } : {}),
+            ...(dto.categoryId !== undefined
+              ? { categoryId: dto.categoryId || null }
+              : {}),
+          },
+        });
+
+        if (template.draftVersionId) {
+          await tx.templateVersion.update({
+            where: { id: template.draftVersionId },
+            data: {
+              ...(dto.name !== undefined ? { name: dto.name } : {}),
+              ...(dto.description !== undefined
+                ? { description: dto.description }
+                : {}),
+              ...(dto.modelId !== undefined ? { modelId: dto.modelId } : {}),
+              ...(dto.aspectRatio !== undefined
+                ? { aspectRatio: dto.aspectRatio }
+                : {}),
+              ...(dto.durationSeconds !== undefined
+                ? { durationSec: dto.durationSeconds }
+                : {}),
+              ...(dto.resolution !== undefined
+                ? { resolution: dto.resolution }
+                : {}),
+              ...(dto.promptTemplate !== undefined
+                ? { promptTemplate: dto.promptTemplate }
+                : {}),
+              ...(dto.negativePrompt !== undefined
+                ? { negativePrompt: dto.negativePrompt }
+                : {}),
+              ...(dto.creditTier !== undefined
+                ? { creditTier: dto.creditTier as CreditTierName }
+                : {}),
+              ...(dto.creditCostOverride !== undefined
+                ? { creditCostOverride: dto.creditCostOverride }
+                : {}),
+              ...(dto.accessLevel !== undefined
+                ? { accessLevel: dto.accessLevel }
+                : {}),
+              ...(dto.previewAssetId !== undefined
+                ? { previewAssetId: dto.previewAssetId || null }
+                : {}),
+              ...(dto.posterAssetId !== undefined
+                ? { posterAssetId: dto.posterAssetId || null }
+                : {}),
+            },
+          });
+
+          if (dto.inputs !== undefined) {
+            await tx.templateInput.deleteMany({
+              where: { templateVersionId: template.draftVersionId },
+            });
+            if (dto.inputs.length > 0) {
+              await tx.templateInput.createMany({
+                data: dto.inputs.map((input) => ({
+                  templateVersionId: template.draftVersionId,
+                  key: input.key,
+                  type: input.type,
+                  label: input.label,
+                  helpText: input.helpText,
+                  required: input.required,
+                  sortOrder: input.sortOrder,
+                  config: input.config,
+                  mapsTo: input.mapsTo,
+                  slot: input.slot,
+                  promptHint: input.promptHint,
+                })),
+              });
+            }
+          }
+        }
       });
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        throw this.slugConflict(slug ?? "");
+      }
+      throw error;
     }
 
     return this.getTemplate(id);
@@ -203,10 +340,14 @@ export class TemplatesService {
     }
 
     if (template.publishedVersionId) {
-      throw new BadRequestException("Cannot delete a published template. Archive it instead.");
+      throw new BadRequestException(
+        "Cannot delete a published template. Archive it instead.",
+      );
     }
     if (template.versions.some((v) => v.state === "PUBLISHED")) {
-      throw new BadRequestException("Cannot delete a template with published versions. Archive it instead.");
+      throw new BadRequestException(
+        "Cannot delete a template with published versions. Archive it instead.",
+      );
     }
 
     await this.prisma.template.delete({ where: { id } });
@@ -296,70 +437,147 @@ export class TemplatesService {
       throw new BadRequestException("No draft version to publish");
     }
 
-    const { promptTemplate, inputs } = version;
-
-    const placeholderRegex = /\{\{([\w_]+)\}\}/g;
-    const placeholders = [...promptTemplate.matchAll(placeholderRegex)].map((m) => m[1]);
-    const inputKeys = new Set(inputs.map((i) => i.key));
-    for (const key of placeholders) {
-      if (!inputKeys.has(key)) {
-        throw new BadRequestException(`Placeholder ${key} has no corresponding input`);
-      }
-    }
-
-    const keyRegex = /^[a-z][a-z0-9_]{0,31}$/;
-    const keys = new Set<string>();
-    for (const input of inputs) {
-      if (!promptTemplate.includes(`{{${input.key}}}`)) {
-        throw new BadRequestException(`Input ${input.key} is not used in the prompt template`);
-      }
-      if (!keyRegex.test(input.key)) {
-        throw new BadRequestException(`Invalid key: ${input.key}`);
-      }
-      if (keys.has(input.key)) {
-        throw new BadRequestException(`Duplicate key: ${input.key}`);
-      }
-      keys.add(input.key);
-    }
-
     const model = await this.prisma.model.findUnique({
       where: { id: version.modelId },
     });
     if (!model || !model.isActive) {
-      throw new BadRequestException(`Model ${version.modelId} not found or inactive`);
+      throw new BadRequestException(
+        `Model ${version.modelId} not found or inactive`,
+      );
     }
 
-    const capabilities = (model.capabilities as any) ?? {};
-    const supportedAspectRatios: string[] = capabilities.aspectRatios ?? [];
-    if (supportedAspectRatios.length > 0 && !supportedAspectRatios.includes(version.aspectRatio)) {
-      throw new BadRequestException(`Aspect ratio ${version.aspectRatio} not supported by model`);
-    }
+    const capabilities = model.capabilities as ModelCapabilities;
+    this.assertPromptBindings(version.promptTemplate, version.inputs, capabilities);
+    this.assertVersionConfig({
+      modelCapabilities: capabilities,
+      aspectRatio: version.aspectRatio,
+      durationSeconds: version.durationSec,
+      resolution: version.resolution,
+    });
+    this.assertPublishAssets(version.previewAssetId, version.posterAssetId);
+    await this.assertAssets(version.previewAssetId, version.posterAssetId);
+  }
 
-    if (version.previewAssetId) {
-      const asset = await this.prisma.asset.findUnique({
-        where: { id: version.previewAssetId },
+  private assertPromptBindings(
+    promptTemplate: string,
+    inputs: PromptBindingInput[],
+    capabilities: ModelCapabilities,
+  ) {
+    const { issues } = validateTemplateBindings(
+      promptTemplate,
+      inputs,
+      capabilities,
+    );
+    if (issues.length > 0) {
+      throw new BadRequestException({
+        message: issues
+          .slice(0, 3)
+          .map((issue) => issue.message)
+          .join(" "),
+        issues: issues.map((issue) => ({
+          path: issue.key ? `inputs.${issue.key}` : "promptTemplate",
+          message: issue.message,
+          code: issue.code,
+        })),
       });
-      if (!asset || asset.kind !== "PREVIEW") {
+    }
+  }
+
+  private assertVersionConfig({
+    modelCapabilities,
+    aspectRatio,
+    durationSeconds,
+    resolution,
+  }: {
+    modelCapabilities: ModelCapabilities;
+    aspectRatio?: string;
+    durationSeconds?: number;
+    resolution?: string;
+  }) {
+    const aspectRatios = modelCapabilities.aspectRatios ?? [];
+    if (aspectRatio && aspectRatios.length > 0 && !aspectRatios.includes(aspectRatio)) {
+      throw new BadRequestException(
+        `Aspect ratio ${aspectRatio} is not supported by this model`,
+      );
+    }
+
+    const durations = (modelCapabilities.durations ?? []).filter(
+      (value): value is number => typeof value === "number",
+    );
+    if (
+      durationSeconds !== undefined &&
+      durations.length > 0 &&
+      !durations.includes(durationSeconds)
+    ) {
+      throw new BadRequestException(
+        `Duration ${durationSeconds}s is not supported by this model`,
+      );
+    }
+
+    const resolutions = modelCapabilities.resolutions ?? [];
+    if (
+      resolution &&
+      resolutions.length > 0 &&
+      !resolutions.includes(resolution)
+    ) {
+      throw new BadRequestException(
+        `Resolution ${resolution} is not supported by this model`,
+      );
+    }
+  }
+
+  private assertPublishAssets(
+    previewAssetId?: string | null,
+    posterAssetId?: string | null,
+  ) {
+    if (!previewAssetId) {
+      throw new BadRequestException(
+        "A preview video is required before publishing",
+      );
+    }
+    if (!posterAssetId) {
+      throw new BadRequestException("A poster image is required before publishing");
+    }
+  }
+
+  private async assertAssets(
+    previewAssetId?: string | null,
+    posterAssetId?: string | null,
+  ) {
+    if (previewAssetId) {
+      const preview = await this.prisma.asset.findUnique({
+        where: { id: previewAssetId },
+      });
+      if (!preview || preview.kind !== "PREVIEW" || preview.bucket !== "PUBLIC") {
         throw new BadRequestException("Invalid preview asset");
       }
     }
-    if (version.posterAssetId) {
-      const asset = await this.prisma.asset.findUnique({
-        where: { id: version.posterAssetId },
+    if (posterAssetId) {
+      const poster = await this.prisma.asset.findUnique({
+        where: { id: posterAssetId },
       });
-      if (!asset || asset.kind !== "POSTER") {
+      if (!poster || poster.kind !== "POSTER" || poster.bucket !== "PUBLIC") {
         throw new BadRequestException("Invalid poster asset");
       }
     }
+  }
 
-    for (const input of inputs) {
-      if (input.type === "SELECT") {
-        const options = (input.config as any)?.options ?? [];
-        if (options.length > 20) {
-          throw new BadRequestException(`Input ${input.key} has too many options (max 20)`);
-        }
-      }
+  private async ensureSlugAvailable(slug: string, excludeId?: string) {
+    const existing = await this.prisma.template.findUnique({
+      where: { slug },
+      select: { id: true },
+    });
+    if (existing && existing.id !== excludeId) {
+      throw this.slugConflict(slug);
     }
+  }
+
+  private slugConflict(slug: string) {
+    const suggestion = suggestSlug(slug);
+    return new ConflictException({
+      message: `Slug "${slug}" is already in use. Try "${suggestion}".`,
+      suggestion,
+    });
   }
 
   private toAdminTemplate(template: any): AdminTemplate {
@@ -380,7 +598,9 @@ export class TemplatesService {
       createdAt: template.createdAt,
       updatedAt: template.updatedAt,
       activeVersion: activeVersion ? this.toAdminVersion(activeVersion) : null,
-      draftVersion: template.draftVersion ? this.toAdminVersion(template.draftVersion) : null,
+      draftVersion: template.draftVersion
+        ? this.toAdminVersion(template.draftVersion)
+        : null,
       versions: Array.isArray(template.versions)
         ? template.versions.map((version: any) => this.toAdminVersion(version))
         : undefined,
@@ -399,6 +619,8 @@ export class TemplatesService {
           sortOrder: input.sortOrder,
           config: input.config,
           mapsTo: input.mapsTo,
+          slot: input.slot,
+          promptHint: input.promptHint,
         }))
       : [];
 

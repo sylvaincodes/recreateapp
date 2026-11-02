@@ -1,23 +1,53 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import {
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
 import Link from "next/link"
-import { api } from "@/lib/api"
-import { uploadAdminAsset } from "@/lib/admin-upload"
 import { useRouter } from "next/navigation"
-import { useForm, useWatch } from "react-hook-form"
+import { useForm, useWatch, type FieldErrors } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { createTemplateSchema } from "@repo/shared"
+import {
+  compilePrompt,
+  createTemplateSchema,
+  extractPlaceholders,
+  normalizeSlug,
+} from "@repo/shared"
 import type {
   AdminSession,
   AdminTemplate,
+  AdminTemplateVersion,
   Category,
+  CreateTemplateInput,
   ModelCapabilities,
   ProviderModel,
 } from "@repo/shared"
 import { z } from "zod"
+import { BusyOverlay } from "@/components/ui"
+import { ApiError, api } from "@/lib/api"
+import { uploadAdminAsset } from "@/lib/admin-upload"
+import {
+  fieldPathForServerIssue,
+  flattenFieldErrors,
+  groupIssuesByStep,
+  isAbortError,
+  STEP_LABELS,
+  stepForField,
+  summarizeIssues,
+} from "@/lib/template-form-errors"
+import {
+  initialUploadState,
+  isAnyUploadBusy,
+  uploadReducer,
+} from "@/lib/upload-state"
 
 type FormData = z.input<typeof createTemplateSchema>
+type FormInput = NonNullable<FormData["inputs"]>[number]
+type UploadTarget = "preview" | "poster"
 
 interface TemplateFormProps {
   mode: "create" | "edit"
@@ -27,43 +57,109 @@ interface TemplateFormProps {
 
 const DEFAULT_ASPECT_RATIOS = ["9:16", "16:9", "1:1"]
 const DEFAULT_DURATIONS = [5, 10]
+const DEFAULT_PROMPT =
+  "Cinematic 8k shot of {{subject}} in {{environment}}, slow motion {{camera_motion}}, dramatic volumetric lighting, photorealistic."
 
 function capabilitiesOf(model?: ProviderModel): Partial<ModelCapabilities> {
   return (model?.capabilities ?? {}) as Partial<ModelCapabilities>
 }
 
+function toFormInput(
+  input: NonNullable<AdminTemplateVersion["inputs"]>[number],
+  index: number,
+): FormInput {
+  const config = (input.config ?? input.configJson ?? {}) as Record<string, unknown>
+  return {
+    key: input.key,
+    label: input.label || input.key,
+    type: input.type as FormInput["type"],
+    helpText: input.helpText ?? undefined,
+    required: input.required ?? true,
+    sortOrder: input.sortOrder ?? index,
+    config:
+      Array.isArray(config.options)
+        ? { ...config, options: config.options.join(", ") }
+        : config,
+    mapsTo: (input.mapsTo ?? "PROMPT_TEXT") as FormInput["mapsTo"],
+    slot: typeof input.slot === "number" ? input.slot : undefined,
+    promptHint: input.promptHint ?? undefined,
+  }
+}
+
+function titleFromKey(key: string) {
+  return key
+    .split("_")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ")
+}
+
+function focusField(path: string) {
+  const element = document.querySelector<HTMLElement>(
+    `[name="${CSS.escape(path)}"]`,
+  )
+  if (element) {
+    element.scrollIntoView({ behavior: "smooth", block: "center" })
+    element.focus({ preventScroll: true })
+    return
+  }
+
+  document
+    .getElementById(`step-${stepForField(path)}`)
+    ?.scrollIntoView({ behavior: "smooth", block: "start" })
+}
+
 export function TemplateForm({ mode, template }: TemplateFormProps) {
   const router = useRouter()
   const isEdit = mode === "edit"
+  const source = template?.draftVersion ?? template?.activeVersion ?? null
+  const slugLocked = isEdit && Boolean(template?.publishedVersionId)
+
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [submitAttempted, setSubmitAttempted] = useState(false)
+  const [slugTouched, setSlugTouched] = useState(isEdit)
   const [models, setModels] = useState<ProviderModel[]>([])
   const [categories, setCategories] = useState<Category[]>([])
-  const [modelsLoading, setModelsLoading] = useState(true)
-  const [uploading, setUploading] = useState<"preview" | "poster" | null>(null)
-  const [uploadError, setUploadError] = useState<string | null>(null)
-  const [previewVideoUrl, setPreviewVideoUrl] = useState("")
+  const [modelsStatus, setModelsStatus] = useState<
+    "loading" | "ready" | "error"
+  >("loading")
+  const [reloadKey, setReloadKey] = useState(0)
+  const [previewUrl, setPreviewUrl] = useState("")
   const [posterUrl, setPosterUrl] = useState("")
+  const [activeUpload, setActiveUpload] = useState<UploadTarget | null>(null)
+  const [previewUpload, dispatchPreview] = useReducer(
+    uploadReducer,
+    initialUploadState,
+  )
+  const [posterUpload, dispatchPoster] = useReducer(
+    uploadReducer,
+    initialUploadState,
+  )
+  const uploadAbortRef = useRef<AbortController | null>(null)
 
   const form = useForm<FormData>({
     resolver: zodResolver(createTemplateSchema),
     defaultValues: {
-      name: isEdit ? (template?.activeVersion?.name || template?.slug) : "",
-      slug: isEdit ? template?.slug : "",
-      description: isEdit ? (template?.activeVersion?.description || "") : "",
-      categoryId: isEdit ? (template?.categoryId || "") : "",
-      providerKey: "FAL",
-      modelId: isEdit ? (template?.activeVersion?.modelId || "") : "",
-      aspectRatio: isEdit ? (template?.activeVersion?.aspectRatio || "9:16") : "9:16",
-      durationSeconds: isEdit ? (template?.activeVersion?.durationSeconds || 10) : 10,
-      creditTier: isEdit ? (template?.activeVersion?.creditTier || "STANDARD") : "STANDARD",
-      creditCost: isEdit ? (template?.activeVersion?.creditCostOverride || template?.activeVersion?.creditCost || 10) : 10,
-      promptTemplate: isEdit ? (template?.activeVersion?.promptTemplate || "Cinematic 8k shot of {{subject}} in {{environment}}, slow motion {{camera_motion}}, dramatic volumetric lighting, photorealistic.") : "Cinematic 8k shot of {{subject}} in {{environment}}, slow motion {{camera_motion}}, dramatic volumetric lighting, photorealistic.",
-      negativePrompt: isEdit ? (template?.activeVersion?.negativePrompt || "") : "",
-      previewAssetId: isEdit ? (template?.activeVersion?.previewAssetId || "") : "",
-      posterAssetId: isEdit ? (template?.activeVersion?.posterAssetId || "") : "",
-      publishImmediately: true,
-      inputs: [],
+      name: source?.name ?? "",
+      slug: template?.slug ?? "",
+      description: source?.description ?? "",
+      categoryId: template?.categoryId ?? "",
+      modelId: source?.modelId ?? "",
+      aspectRatio: source?.aspectRatio ?? "9:16",
+      durationSeconds:
+        source?.durationSeconds && source.durationSeconds > 0
+          ? source.durationSeconds
+          : 10,
+      resolution: source?.resolution ?? "1080p",
+      creditTier: source?.creditTier ?? "STANDARD",
+      creditCostOverride: source?.creditCostOverride ?? undefined,
+      promptTemplate: source?.promptTemplate ?? DEFAULT_PROMPT,
+      negativePrompt: source?.negativePrompt ?? "",
+      previewAssetId: source?.previewAssetId ?? "",
+      posterAssetId: source?.posterAssetId ?? "",
+      publishImmediately: false,
+      inputs: (source?.inputs ?? []).map(toFormInput),
     },
   })
 
@@ -72,25 +168,24 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
     handleSubmit,
     setValue,
     getValues,
+    setError: setFieldError,
     formState: { errors },
   } = form
 
-  const placeholders =
-    useWatch({ control: form.control, name: "inputs" }) || []
+  const inputs = useWatch({ control: form.control, name: "inputs" }) ?? []
   const promptTemplate =
-    useWatch({ control: form.control, name: "promptTemplate" }) || ""
-  const description = useWatch({ control: form.control, name: "description" })
-  const previewAssetId = useWatch({
-    control: form.control,
-    name: "previewAssetId",
-  })
-  const posterAssetId = useWatch({ control: form.control, name: "posterAssetId" })
-  const aspectRatio = useWatch({ control: form.control, name: "aspectRatio" })
-  const durationSeconds = useWatch({
-    control: form.control,
-    name: "durationSeconds",
-  })
-  const modelId = useWatch({ control: form.control, name: "modelId" }) || ""
+    useWatch({ control: form.control, name: "promptTemplate" }) ?? ""
+  const name = useWatch({ control: form.control, name: "name" }) ?? ""
+  const aspectRatio =
+    useWatch({ control: form.control, name: "aspectRatio" }) ?? "9:16"
+  const durationSeconds =
+    useWatch({ control: form.control, name: "durationSeconds" }) ?? 10
+  const resolution = useWatch({ control: form.control, name: "resolution" }) ?? ""
+  const previewAssetId =
+    useWatch({ control: form.control, name: "previewAssetId" }) ?? ""
+  const posterAssetId =
+    useWatch({ control: form.control, name: "posterAssetId" }) ?? ""
+  const modelId = useWatch({ control: form.control, name: "modelId" }) ?? ""
 
   const selectedModel = models.find((model) => model.id === modelId)
   const capabilities = capabilitiesOf(selectedModel)
@@ -103,43 +198,87 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
       (value): value is number =>
         typeof value === "number" && Number.isFinite(value) && value > 0,
     )
-    return numeric.length > 0 ? numeric : DEFAULT_DURATIONS
+    const options = numeric.length > 0 ? numeric : DEFAULT_DURATIONS
+    return options.includes(durationSeconds)
+      ? options
+      : [...options, durationSeconds].sort((a, b) => a - b)
   })()
+  const resolutionOptions = (() => {
+    const options = capabilities.resolutions ?? []
+    if (options.length === 0) return options
+    return resolution && !options.includes(resolution)
+      ? [...options, resolution]
+      : options
+  })()
+  const uploading = isAnyUploadBusy(previewUpload, posterUpload)
+  const isBusy = saving || activeUpload !== null || uploading
+
+  const liveIssues = submitAttempted
+    ? summarizeIssues(flattenFieldErrors(errors))
+    : []
+  const issueGroups = groupIssuesByStep(liveIssues)
+
+  useEffect(() => {
+    if (isEdit || slugTouched) return
+    setValue("slug", name.trim() ? normalizeSlug(name) : "", {
+      shouldValidate: false,
+    })
+  }, [isEdit, name, setValue, slugTouched])
 
   useEffect(() => {
     let cancelled = false
 
     Promise.all([
-      api.admin.models.getAll(),
+      api.admin.models.getAll({ status: "ACTIVE" }),
       api.admin.categories.getAll(),
     ])
       .then(([modelList, categoryList]) => {
         if (cancelled) return
-        const activeModels = modelList.filter((model) => model.isActive)
-        setModels(activeModels)
+        setModels(modelList)
         setCategories(categoryList)
+        setModelsStatus("ready")
 
-        if (!getValues("modelId") && activeModels[0]) {
-          setValue("modelId", activeModels[0].id)
-          setValue("providerKey", activeModels[0].providerKey)
+        if (!getValues("modelId") && modelList[0]) {
+          const model = modelList[0]
+          const caps = capabilitiesOf(model)
+          setValue("modelId", model.id)
+          if (
+            caps.aspectRatios?.length &&
+            !caps.aspectRatios.includes(getValues("aspectRatio"))
+          ) {
+            setValue("aspectRatio", caps.aspectRatios[0])
+          }
+          const durations = (caps.durations ?? []).filter(
+            (value): value is number =>
+              typeof value === "number" && value > 0,
+          )
+          if (
+            durations.length > 0 &&
+            !durations.includes(getValues("durationSeconds"))
+          ) {
+            setValue("durationSeconds", durations[0])
+          }
+          if (caps.resolutions?.length) {
+            setValue("resolution", caps.resolutions[0])
+          }
         }
       })
-      .catch(() => {
-        if (!cancelled) {
-          setError("Could not load models or categories.")
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setModelsLoading(false)
+      .catch((err) => {
+        if (cancelled) return
+        setModelsStatus("error")
+        setError(
+          err instanceof ApiError
+            ? err.message
+            : "Could not load models or categories.",
+        )
       })
 
     return () => {
       cancelled = true
     }
-  }, [getValues, setValue])
+  }, [getValues, reloadKey, setValue])
 
   useEffect(() => {
-    if (!isEdit) return
     let cancelled = false
 
     if (previewAssetId) {
@@ -147,18 +286,21 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
         .getById(previewAssetId)
         .then((asset) => {
           if (!cancelled) {
-            setPreviewVideoUrl(asset.publicUrl ?? asset.storageKey)
+            setPreviewUrl(asset.publicUrl ?? asset.storageKey)
           }
         })
         .catch(() => {
-          if (!cancelled) setPreviewVideoUrl(previewAssetId)
+          if (!cancelled) setPreviewUrl(previewAssetId)
         })
     }
+
     if (posterAssetId) {
       api.admin.assets
         .getById(posterAssetId)
         .then((asset) => {
-          if (!cancelled) setPosterUrl(asset.publicUrl ?? asset.storageKey)
+          if (!cancelled) {
+            setPosterUrl(asset.publicUrl ?? asset.storageKey)
+          }
         })
         .catch(() => {
           if (!cancelled) setPosterUrl(posterAssetId)
@@ -168,69 +310,41 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
     return () => {
       cancelled = true
     }
-  }, [isEdit, previewAssetId, posterAssetId])
+  }, [posterAssetId, previewAssetId])
 
-  const liveCompiledPrompt = placeholders.reduce((prompt, placeholder) => {
-    return prompt.split(`{{${placeholder.key}}}`).join(`[${placeholder.label || placeholder.key}]`)
-  }, promptTemplate)
-
-  const handleSubmitForm = async (data: z.input<typeof createTemplateSchema>) => {
-    setSaving(true)
-    setError(null)
-    try {
-      const formattedInputs = data.inputs.map((p, idx) => ({
-        key: p.key,
-        label: p.label || p.key,
-        type: p.type,
-        required: p.required ?? true,
-        helpText: p.helpText,
-        sortOrder: idx,
-        config: p.config,
-        mapsTo: p.mapsTo,
-        slot: p.slot,
-        promptHint: p.promptHint,
-      }))
-
-      const payload = {
-        name: data.name,
-        slug: data.slug,
-        description: data.description,
-        categoryId: data.categoryId || undefined,
-        providerKey: data.providerKey,
-        modelId: data.modelId,
-        aspectRatio: data.aspectRatio,
-        durationSeconds: data.durationSeconds,
-        creditTier: data.creditTier,
-        creditCost: data.creditCost,
-        promptTemplate: data.promptTemplate,
-        negativePrompt: data.negativePrompt,
-        previewAssetId: data.previewAssetId || undefined,
-        posterAssetId: data.posterAssetId || undefined,
-        publishImmediately: data.publishImmediately ?? false,
-        inputs: formattedInputs,
+  useEffect(() => {
+    if (!activeUpload) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        uploadAbortRef.current?.abort()
       }
-
-      if (isEdit && template?.id) {
-        await api.admin.templates.update(template.id, payload)
-      } else {
-        await api.admin.templates.create(payload)
-      }
-
-      router.push("/admin/templates")
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not connect to API to save template.",
-      )
-    } finally {
-      setSaving(false)
     }
-  }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [activeUpload])
+
+  const normalizedInputs = inputs.map((input) => ({
+    key: input.key,
+    type: input.type,
+    mapsTo: input.mapsTo,
+    slot: input.slot,
+  }))
+  const sampleValues = Object.fromEntries(
+    inputs
+      .filter((input) => input.type !== "IMAGE")
+      .map((input) => [input.key, input.label || input.key]),
+  )
+  const compiled = compilePrompt({
+    template: promptTemplate,
+    values: sampleValues,
+    inputs: normalizedInputs,
+    capabilities,
+  })
 
   const handleModelChange = (id: string) => {
-    setValue("modelId", id)
+    setValue("modelId", id, { shouldValidate: true })
     const model = models.find((item) => item.id === id)
     if (!model) return
-    setValue("providerKey", model.providerKey)
 
     const caps = capabilitiesOf(model)
     if (
@@ -251,81 +365,295 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
     ) {
       setValue("durationSeconds", numericDurations[0])
     }
+
+    const currentResolution = getValues("resolution")
+    if (
+      caps.resolutions?.length &&
+      currentResolution &&
+      !caps.resolutions.includes(currentResolution)
+    ) {
+      setValue("resolution", caps.resolutions[0])
+    }
   }
 
-  const handleUpload = async (
-    target: "preview" | "poster",
-    file: File | undefined,
+  const handleInvalid = (formErrors: FieldErrors<FormData>) => {
+    setSubmitAttempted(true)
+    setError("Please fix the highlighted fields before saving.")
+    const issues = summarizeIssues(flattenFieldErrors(formErrors))
+    if (issues[0]) {
+      requestAnimationFrame(() => focusField(issues[0].path))
+    }
+  }
+
+  const applyServerIssues = (
+    err: ApiError,
+    formInputs: Array<{ key: string }>,
   ) => {
-    if (!file) return
-    setUploadError(null)
-    setUploading(target)
+    if (err.issues.length === 0) return
+
+    setSubmitAttempted(true)
+    const mapped = err.issues.map((issue) => ({
+      path: fieldPathForServerIssue(issue.path, formInputs),
+      message: issue.message,
+    }))
+
+    for (const issue of mapped) {
+      setFieldError(issue.path as Parameters<typeof setFieldError>[0], {
+        type: "server",
+        message: issue.message,
+      })
+    }
+
+    requestAnimationFrame(() => focusField(mapped[0].path))
+  }
+
+  const handleSubmitForm = async (data: FormData) => {
+    setSaving(true)
+    setError(null)
+    setNotice(null)
+    setSubmitAttempted(false)
+
+    const formInputs = data.inputs ?? []
+    const formattedInputs = formInputs.map((input, index) => {
+      const config = input.config ?? {}
+      const options =
+        input.type === "SELECT"
+          ? String(config.options ?? "")
+              .split(",")
+              .map((value) => value.trim())
+              .filter(Boolean)
+          : undefined
+
+      return {
+        key: input.key,
+        label: input.label || input.key,
+        type: input.type,
+        required: input.required ?? true,
+        helpText: input.helpText,
+        sortOrder: index,
+        config: options ? { ...config, options } : config,
+        mapsTo: String(input.mapsTo ?? "PROMPT_TEXT").toUpperCase() as
+          CreateTemplateInput["inputs"][number]["mapsTo"],
+        slot: input.slot,
+        promptHint: input.promptHint,
+      }
+    })
+
+    const payload = {
+      name: data.name,
+      slug: data.slug,
+      description: data.description || undefined,
+      categoryId: data.categoryId || undefined,
+      modelId: data.modelId,
+      aspectRatio: data.aspectRatio,
+      durationSeconds: data.durationSeconds,
+      resolution: data.resolution || undefined,
+      creditTier: data.creditTier ?? "STANDARD",
+      creditCostOverride: data.creditCostOverride,
+      promptTemplate: data.promptTemplate,
+      negativePrompt: data.negativePrompt || undefined,
+      previewAssetId: data.previewAssetId || undefined,
+      posterAssetId: data.posterAssetId || undefined,
+      publishImmediately: data.publishImmediately ?? false,
+      inputs: formattedInputs,
+    }
+
+    try {
+      if (isEdit && template?.id) {
+        await api.admin.templates.update(template.id, payload)
+      } else {
+        await api.admin.templates.create(payload)
+      }
+
+      router.push("/admin/templates")
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 409 && err.suggestion && !isEdit) {
+          setValue("slug", err.suggestion, { shouldValidate: true })
+          setSlugTouched(true)
+          setFieldError("slug", {
+            type: "server",
+            message: err.message,
+          })
+          setSubmitAttempted(true)
+          requestAnimationFrame(() => focusField("slug"))
+        }
+        applyServerIssues(err, formInputs)
+        setError(err.message)
+      } else {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Could not connect to the API to save the template.",
+        )
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleUpload = async (target: UploadTarget, file?: File) => {
+    if (!file || activeUpload) return
+
+    const controller = new AbortController()
+    uploadAbortRef.current = controller
+    setActiveUpload(target)
+    setError(null)
+    setNotice(null)
+
+    const dispatch = target === "preview" ? dispatchPreview : dispatchPoster
+    dispatch({ type: "start", fileName: file.name })
 
     try {
       const result = await uploadAdminAsset(
         file,
         target === "poster" ? "poster" : "preview_video",
+        {
+          signal: controller.signal,
+          onProgress: ({ percent }) =>
+            dispatch({ type: "progress", progress: percent }),
+        },
       )
+
+      dispatch({
+        type: "done",
+        assetId: result.assetId,
+        previewUrl: result.previewUrl,
+      })
       if (target === "poster") {
-        setValue("posterAssetId", result.assetId)
-        setPosterUrl(result.publicUrl)
+        setValue("posterAssetId", result.assetId, { shouldValidate: true })
+        setPosterUrl(result.previewUrl)
       } else {
-        setValue("previewAssetId", result.assetId)
-        setPreviewVideoUrl(result.publicUrl)
+        setValue("previewAssetId", result.assetId, { shouldValidate: true })
+        setPreviewUrl(result.previewUrl)
       }
     } catch (err) {
-      setUploadError(
-        err instanceof Error ? err.message : "Upload failed. Please try again.",
-      )
+      if (isAbortError(err)) {
+        dispatch({ type: "reset" })
+        setNotice("Upload cancelled.")
+      } else {
+        dispatch({
+          type: "fail",
+          error:
+            err instanceof Error
+              ? err.message
+              : "Upload failed. Please try again.",
+        })
+      }
     } finally {
-      setUploading(null)
+      uploadAbortRef.current = null
+      setActiveUpload(null)
     }
   }
 
   const autoDetectPlaceholders = () => {
-    const promptTemplate = form.getValues("promptTemplate")
-    const matches = Array.from(promptTemplate.matchAll(/\{\{\s*([\w_]+)\s*\}\}/g))
-    const extractedKeys = Array.from(
-      new Set(matches.map((m) => m[1]).filter((k): k is string => Boolean(k))),
-    )
+    const value = form.getValues("promptTemplate") ?? ""
+    const extracted = extractPlaceholders(value)
 
-    if (extractedKeys.length === 0) {
-      alert("No {{placeholders}} found in the prompt template.")
+    if (extracted.issues.length > 0) {
+      setNotice(extracted.issues[0].message)
+    }
+
+    if (extracted.text.length === 0 && extracted.images.length === 0) {
+      setNotice("No {{placeholders}} or @image_keys found in the prompt template.")
       return
     }
 
-    setValue("inputs", extractedKeys.map((key, index) => ({
-      key,
-      label: key.split("_").map((s) => s.charAt(0).toUpperCase() + s.slice(1)).join(" "),
-      type: "TEXT",
-      required: true,
-      sortOrder: index,
-      mapsTo: "prompt_text",
-      promptHint: key,
-      helpText: `Value for ${key}`,
-    })))
+    const existing = form.getValues("inputs") ?? []
+    const keep = existing.filter((input) => {
+      const mapsTo = String(input.mapsTo ?? "").toUpperCase()
+      return (
+        mapsTo === "START_FRAME" ||
+        mapsTo === "END_FRAME" ||
+        mapsTo === "MODEL_PARAM" ||
+        extracted.keys.includes(input.key)
+      )
+    })
+
+    const byKey = new Map(keep.map((input) => [input.key, input]))
+    const ordered: FormInput[] = []
+
+    for (const placeholder of extracted.text) {
+      ordered.push(
+        byKey.get(placeholder.key) ?? {
+          key: placeholder.key,
+          label: titleFromKey(placeholder.key),
+          type: "TEXT",
+          required: true,
+          sortOrder: ordered.length,
+          mapsTo: "PROMPT_TEXT",
+          promptHint: placeholder.key,
+          helpText: `Value for ${placeholder.key}`,
+        },
+      )
+    }
+
+    extracted.images.forEach((placeholder, index) => {
+      const existingInput = byKey.get(placeholder.key)
+      ordered.push(
+        existingInput ?? {
+          key: placeholder.key,
+          label: titleFromKey(placeholder.key),
+          type: "IMAGE",
+          required: true,
+          sortOrder: ordered.length,
+          mapsTo: "REFERENCE_IMAGE",
+          slot: index,
+          promptHint: placeholder.key,
+          helpText: `Reference image for ${placeholder.key}`,
+        },
+      )
+    })
+
+    setValue(
+      "inputs",
+      ordered.map((input, index) => ({ ...input, sortOrder: index })),
+      { shouldValidate: true },
+    )
+    setNotice(
+      `Detected ${extracted.text.length} text and ${extracted.images.length} image placeholder(s).`,
+    )
   }
 
   const addPlaceholder = () => {
-    const key = `variable_${placeholders.length + 1}`
-    setValue("inputs", [
-      ...form.getValues("inputs"),
-      {
-        key,
-        label: `Variable ${placeholders.length + 1}`,
-        type: "TEXT",
-        required: true,
-        sortOrder: placeholders.length,
-        mapsTo: "prompt_text",
-        promptHint: "describe asset",
-        helpText: "Value for " + key,
-      },
-    ])
-    setValue("promptTemplate", form.getValues("promptTemplate").includes(`{{${key}}}`) ? form.getValues("promptTemplate") : `${form.getValues("promptTemplate")} {{${key}}}`)
+    const existing = form.getValues("inputs") ?? []
+    const keys = new Set(existing.map((input) => input.key))
+    let index = existing.length + 1
+    while (keys.has(`variable_${index}`)) index += 1
+    const key = `variable_${index}`
+
+    setValue(
+      "inputs",
+      [
+        ...existing,
+        {
+          key,
+          label: titleFromKey(key),
+          type: "TEXT",
+          required: true,
+          sortOrder: existing.length,
+          mapsTo: "PROMPT_TEXT",
+          promptHint: key,
+          helpText: `Value for ${key}`,
+        },
+      ],
+      { shouldValidate: true },
+    )
+
+    const prompt = form.getValues("promptTemplate") ?? ""
+    if (!prompt.includes(`{{${key}}}`)) {
+      setValue("promptTemplate", `${prompt} {{${key}}}`.trim(), {
+        shouldValidate: true,
+      })
+    }
   }
 
   const removePlaceholder = (key: string) => {
-    setValue("inputs", form.getValues("inputs").filter((p) => p.key !== key))
+    setValue(
+      "inputs",
+      (form.getValues("inputs") ?? []).filter((input) => input.key !== key),
+      { shouldValidate: true },
+    )
   }
 
   const modelOptions = (() => {
@@ -339,7 +667,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
         providerKey: "FAL",
         modelId,
         displayName: "Current template model",
-        capabilities: {},
+        capabilities: capabilities as ModelCapabilities,
         isActive: false,
         createdAt: "",
         updatedAt: "",
@@ -347,14 +675,20 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
     ]
   })()
 
+  const uploadError = previewUpload.error ?? posterUpload.error
+  const overlayProgress =
+    activeUpload === "poster" ? posterUpload.progress : previewUpload.progress
+
+  const slugField = register("slug")
+
   return (
-    <div className="space-y-8 pb-16">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="space-y-8 pb-24">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex items-center gap-2">
             <Link
               href="/admin/templates"
-              className="font-mono text-xs text-muted hover:text-foreground transition-colors"
+              className="font-mono text-xs text-muted transition-colors hover:text-foreground"
             >
               ← Templates Catalog
             </Link>
@@ -367,13 +701,14 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
             {isEdit ? "Edit AI Recreation Template" : "Create AI Recreation Template"}
           </h1>
           <p className="mt-2 text-sm text-muted">
-            Define the model, reference asset, prompt structure, and client customization inputs.
+            Define the model, reference media, prompt structure, and client
+            customization inputs.
           </p>
         </div>
         <div className="flex items-center gap-3">
           <Link
             href="/admin/templates"
-            className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-black transition-colors hover:bg-accent-dim shadow-sm"
+            className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-black shadow-sm transition-colors hover:bg-accent-dim"
           >
             <span>+</span>
             <span>New Template</span>
@@ -381,69 +716,86 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
         </div>
       </div>
 
-      <form onSubmit={handleSubmit(handleSubmitForm)} className="space-y-8">
-        {/* Step 1: Template Basics & Media */}
-        <div className="rounded-2xl border border-line bg-surface p-6 sm:p-8">
-          <span className="font-mono text-xs uppercase tracking-wider text-accent">Step 1</span>
-          <h2 className="mt-1 font-display text-xl font-semibold text-foreground">
-            Template Info & Reference Media
-          </h2>
-          <p className="mt-1 text-xs text-muted">
-            Provide identification and the video showcase shown to users in the recreation gallery.
-          </p>
-
-          <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3">
-            <div className="lg:col-span-2 grid grid-cols-1 gap-5 sm:grid-cols-2">
-              <div className="flex flex-col gap-2">
-                <label className="font-display text-xs font-semibold uppercase tracking-wider text-muted">
-                  Template Name *
-                </label>
+      <form
+        onSubmit={handleSubmit(handleSubmitForm, handleInvalid)}
+        noValidate
+        className="flex flex-col gap-[var(--spacing-section)]"
+      >
+        <StepCard
+          step={1}
+          id="step-1"
+          title="Template Info & Reference Media"
+          description="Provide identification and the video showcase shown to users in the recreation gallery."
+          issues={liveIssues.filter((issue) => issue.step === 1)}
+        >
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:col-span-2">
+              <Field label="Template Name" required error={errors.name?.message}>
                 <input
                   {...register("name")}
                   type="text"
                   placeholder="Ocean Wave Cinematic"
-                  required
-                  className={`rounded-xl border border-line-strong bg-base px-4 py-2.5 text-sm text-foreground outline-none focus:border-accent/60 ${errors.name ? "border-red-500" : "border-line-strong"}`}
+                  aria-invalid={Boolean(errors.name)}
+                  className="input"
                 />
-                {errors.name && <p className="mt-1 text-xs text-red-400">{errors.name.message}</p>}
-              </div>
+              </Field>
 
-              <div className="flex flex-col gap-2">
-                <label className="font-display text-xs font-semibold uppercase tracking-wider text-muted">
-                  URL Slug *
-                </label>
-                <input
-                  {...register("slug")}
-                  type="text"
-                  placeholder="ocean-wave-cinematic"
-                  required
-                  className="font-mono rounded-xl border border-line-strong bg-base px-4 py-2.5 text-sm text-foreground outline-none focus:border-accent/60"
-                />
-                {errors.slug && <p className="mt-1 text-xs text-red-400">{errors.slug.message}</p>}
-              </div>
+              <Field label="URL Slug" required error={errors.slug?.message}>
+                <div className="flex gap-2">
+                  <input
+                    {...slugField}
+                    type="text"
+                    placeholder="ocean-wave-cinematic"
+                    readOnly={slugLocked}
+                    aria-invalid={Boolean(errors.slug)}
+                    onChange={(event) => {
+                      setSlugTouched(true)
+                      void slugField.onChange(event)
+                    }}
+                    onBlur={(event) => {
+                      slugField.onBlur(event)
+                      const value = event.target.value.trim()
+                      if (value) {
+                        setValue("slug", normalizeSlug(value), {
+                          shouldValidate: true,
+                        })
+                      }
+                    }}
+                    className="input font-mono"
+                  />
+                  {!slugLocked && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setValue("slug", normalizeSlug(getValues("name")), {
+                          shouldValidate: true,
+                        })
+                        setSlugTouched(true)
+                      }}
+                      className="shrink-0 rounded-xl border border-line-strong bg-surface-2 px-3 py-2 text-xs font-semibold text-accent transition-colors hover:border-accent/40"
+                    >
+                      From name
+                    </button>
+                  )}
+                </div>
+                <p className="text-[10px] text-faint">
+                  {slugLocked
+                    ? "Slug is locked after the first publish."
+                    : "Lowercase letters, numbers, and single hyphens."}
+                </p>
+              </Field>
 
-              <div className="sm:col-span-2 flex flex-col gap-2">
-                <label className="font-display text-xs font-semibold uppercase tracking-wider text-muted">
-                  Description
-                </label>
+              <Field label="Description" className="sm:col-span-2">
                 <input
                   {...register("description")}
                   type="text"
-                  value={description}
-                  onChange={(e) => setValue("description", e.target.value)}
                   placeholder="Cinematic ocean wave video with dynamic lighting and camera motion."
-                  className="rounded-xl border border-line-strong bg-base px-4 py-2.5 text-sm text-foreground outline-none focus:border-accent/60"
+                  className="input"
                 />
-              </div>
+              </Field>
 
-              <div className="flex flex-col gap-2">
-                <label className="font-display text-xs font-semibold uppercase tracking-wider text-muted">
-                  Category
-                </label>
-                <select
-                  {...register("categoryId")}
-                  className="rounded-xl border border-line-strong bg-base px-4 py-2.5 text-sm text-foreground outline-none focus:border-accent/60"
-                >
+              <Field label="Category">
+                <select {...register("categoryId")} className="input">
                   <option value="">No category</option>
                   {categories.map((category) => (
                     <option key={category.id} value={category.id}>
@@ -451,132 +803,159 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                     </option>
                   ))}
                 </select>
-              </div>
+              </Field>
 
-              <div className="flex flex-col gap-2">
-                <label className="font-display text-xs font-semibold uppercase tracking-wider text-muted">
-                  Credit Cost
-                </label>
-                <input
-                  {...register("creditCost")}
-                  type="number"
-                  min={1}
-                  max={100}
-                  required
-                  className="rounded-xl border border-line-strong bg-base px-4 py-2.5 text-sm text-foreground outline-none focus:border-accent/60"
-                />
-                {errors.creditCost && <p className="mt-1 text-xs text-red-400">{errors.creditCost.message}</p>}
-              </div>
-
-              <div className="flex flex-col gap-2">
-                <label className="font-display text-xs font-semibold uppercase tracking-wider text-muted">
-                  Reference Video URL / Path
-                </label>
+              <Field
+                label="Reference Video"
+                error={previewUpload.error ?? undefined}
+              >
                 <div className="flex gap-2">
                   <input
                     type="text"
-                    value={previewVideoUrl}
+                    value={previewUrl}
                     readOnly
-                    placeholder="Upload a video or paste a URL"
-                    className="font-mono min-w-0 flex-1 rounded-xl border border-line-strong bg-base px-4 py-2.5 text-xs text-foreground outline-none focus:border-accent/60"
+                    placeholder="Upload a video"
+                    className="input min-w-0 flex-1 font-mono text-xs"
                   />
-                  <label className="inline-flex shrink-0 cursor-pointer items-center rounded-xl border border-line-strong bg-surface-2 px-4 py-2.5 text-xs font-semibold text-accent transition-colors hover:border-accent/40 disabled:opacity-50">
-                    {uploading === "preview" ? "..." : "Upload"}
+                  <label
+                    className={`inline-flex shrink-0 items-center rounded-xl border border-line-strong bg-surface-2 px-4 py-2.5 text-xs font-semibold text-accent transition-colors ${
+                      isBusy
+                        ? "cursor-not-allowed opacity-50"
+                        : "cursor-pointer hover:border-accent/40"
+                    }`}
+                  >
+                    {previewUpload.status === "uploading"
+                      ? `${previewUpload.progress}%`
+                      : previewUpload.status === "done"
+                        ? "Replace"
+                        : "Upload"}
                     <input
                       type="file"
-                      accept="video/mp4,video/webm"
+                      accept="video/mp4,video/webm,video/quicktime"
                       className="hidden"
-                      onChange={(event) =>
-                        void handleUpload("preview", event.target.files?.[0])
-                      }
+                      disabled={isBusy}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0]
+                        event.target.value = ""
+                        void handleUpload("preview", file)
+                      }}
                     />
                   </label>
                 </div>
                 <input type="hidden" {...register("previewAssetId")} />
-                <p className="font-mono text-[10px] text-faint">
-                  Asset: {previewAssetId || "none"}
-                </p>
-              </div>
+              </Field>
 
-              <div className="flex flex-col gap-2">
-                <label className="font-display text-xs font-semibold uppercase tracking-wider text-muted">
-                  Poster Image URL / Path
-                </label>
+              <Field label="Poster Image" error={posterUpload.error ?? undefined}>
                 <div className="flex gap-2">
                   <input
                     type="text"
                     value={posterUrl}
                     readOnly
-                    placeholder="Upload an image or paste a URL"
-                    className="font-mono min-w-0 flex-1 rounded-xl border border-line-strong bg-base px-4 py-2.5 text-xs text-foreground outline-none focus:border-accent/60"
+                    placeholder="Upload an image"
+                    className="input min-w-0 flex-1 font-mono text-xs"
                   />
-                  <label className="inline-flex shrink-0 cursor-pointer items-center rounded-xl border border-line-strong bg-surface-2 px-4 py-2.5 text-xs font-semibold text-accent transition-colors hover:border-accent/40 disabled:opacity-50">
-                    {uploading === "poster" ? "..." : "Upload"}
+                  <label
+                    className={`inline-flex shrink-0 items-center rounded-xl border border-line-strong bg-surface-2 px-4 py-2.5 text-xs font-semibold text-accent transition-colors ${
+                      isBusy
+                        ? "cursor-not-allowed opacity-50"
+                        : "cursor-pointer hover:border-accent/40"
+                    }`}
+                  >
+                    {posterUpload.status === "uploading"
+                      ? `${posterUpload.progress}%`
+                      : posterUpload.status === "done"
+                        ? "Replace"
+                        : "Upload"}
                     <input
                       type="file"
-                      accept="image/jpeg,image/png,image/webp"
+                      accept="image/jpeg,image/png,image/webp,image/avif"
                       className="hidden"
-                      onChange={(event) =>
-                        void handleUpload("poster", event.target.files?.[0])
-                      }
+                      disabled={isBusy}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0]
+                        event.target.value = ""
+                        void handleUpload("poster", file)
+                      }}
                     />
                   </label>
                 </div>
                 <input type="hidden" {...register("posterAssetId")} />
-                <p className="font-mono text-[10px] text-faint">
-                  Asset: {posterAssetId || "none"}
-                </p>
-              </div>
+              </Field>
 
               {uploadError && (
-                <p className="sm:col-span-2 text-xs text-red-400">{uploadError}</p>
+                <p className="text-xs text-red-400 sm:col-span-2">
+                  {uploadError}
+                </p>
               )}
             </div>
 
-            {/* Video Preview Card */}
             <div className="flex flex-col items-center justify-center rounded-xl border border-line bg-base p-4">
               <p className="mb-2 font-mono text-[10px] uppercase tracking-wider text-muted">
                 Reference Video Preview
               </p>
               <div className="relative aspect-[9/16] w-36 overflow-hidden rounded-xl border border-line bg-surface shadow-md">
-                <video
-                  src={previewVideoUrl || previewAssetId}
-                  poster={posterUrl || posterAssetId}
-                  controls
-                  muted
-                  loop
-                  playsInline
-                  className="h-full w-full object-cover"
-                />
+                {previewUrl ? (
+                  <video
+                    src={previewUrl}
+                    poster={posterUrl || undefined}
+                    controls
+                    muted
+                    loop
+                    playsInline
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full items-center justify-center px-3 text-center text-[11px] text-faint">
+                    Upload a reference video to preview it.
+                  </div>
+                )}
               </div>
               <p className="mt-2 text-center text-[11px] text-faint">
                 Aspect ratio: {aspectRatio} · {durationSeconds}s
               </p>
             </div>
           </div>
+        </StepCard>
 
-          {/* Step 2: Model & Generation Parameters */}
-          <div className="rounded-2xl border border-line bg-surface p-6 sm:p-8">
-            <span className="font-mono text-xs uppercase tracking-wider text-accent">Step 2</span>
-            <h2 className="mt-1 font-display text-xl font-semibold text-foreground">
-              AI Provider & Generation Engine
-            </h2>
-            <p className="mt-1 text-xs text-muted">
-              Configure the underlying video generation model and dimensions.
-            </p>
-
-            <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-4">
-              <div className="flex flex-col gap-2 sm:col-span-2">
-                <label className="font-display text-xs font-semibold uppercase tracking-wider text-muted">
-                  Model
-                </label>
+        <StepCard
+          step={2}
+          id="step-2"
+          title="AI Provider & Generation Engine"
+          description="Choose an active model. Supported options come from its capabilities."
+          issues={liveIssues.filter((issue) => issue.step === 2)}
+        >
+          {modelsStatus === "error" ? (
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4">
+              <p className="text-sm text-red-300">
+                {error ?? "Could not load models or categories."}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setModelsStatus("loading")
+                  setReloadKey((value) => value + 1)
+                }}
+                className="mt-3 rounded-full border border-line-strong px-4 py-2 text-xs font-semibold text-foreground"
+              >
+                Retry
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+              <Field
+                label="Model"
+                className="sm:col-span-2"
+                error={errors.modelId?.message}
+              >
                 <select
+                  {...register("modelId")}
                   value={modelId}
                   onChange={(event) => handleModelChange(event.target.value)}
-                  disabled={modelsLoading}
-                  className="rounded-xl border border-line-strong bg-base px-4 py-2.5 text-sm text-foreground outline-none focus:border-accent/60 disabled:opacity-60"
+                  disabled={modelsStatus === "loading"}
+                  aria-invalid={Boolean(errors.modelId)}
+                  className="input disabled:opacity-60"
                 >
-                  {modelsLoading ? (
+                  {modelsStatus === "loading" ? (
                     <option value="">Loading models...</option>
                   ) : modelOptions.length === 0 ? (
                     <option value="">No active models — register one first</option>
@@ -588,35 +967,22 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                     ))
                   )}
                 </select>
-                {errors.modelId && <p className="mt-1 text-xs text-red-400">{errors.modelId.message}</p>}
-                <input type="hidden" {...register("providerKey")} />
-              </div>
+              </Field>
 
-              <div className="flex flex-col gap-2">
-                <label className="font-display text-xs font-semibold uppercase tracking-wider text-muted">
-                  Aspect Ratio
-                </label>
-                <select
-                  {...register("aspectRatio")}
-                  className="rounded-xl border border-line-strong bg-base px-4 py-2.5 text-sm text-foreground outline-none focus:border-accent/60"
-                >
+              <Field label="Aspect Ratio">
+                <select {...register("aspectRatio")} className="input">
                   {aspectRatioOptions.map((ratio) => (
                     <option key={ratio} value={ratio}>
                       {ratio}
                     </option>
                   ))}
                 </select>
-              </div>
+              </Field>
 
-              <div className="flex flex-col gap-2">
-                <label className="font-display text-xs font-semibold uppercase tracking-wider text-muted">
-                  Duration (Seconds)
-                </label>
+              <Field label="Duration">
                 <select
-                  {...register("durationSeconds")}
-                  value={durationSeconds}
-                  onChange={(e) => setValue("durationSeconds", Number(e.target.value))}
-                  className="rounded-xl border border-line-strong bg-base px-4 py-2.5 text-sm text-foreground outline-none focus:border-accent/60"
+                  {...register("durationSeconds", { valueAsNumber: true })}
+                  className="input"
                 >
                   {durationOptions.map((duration) => (
                     <option key={duration} value={duration}>
@@ -624,247 +990,387 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                     </option>
                   ))}
                 </select>
-              </div>
-            </div>
-          </div>
+              </Field>
 
-          {/* Step 3: Prompt Template & Placeholders */}
-          <div className="rounded-2xl border border-line bg-surface p-6 sm:p-8">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div>
-                <span className="font-mono text-xs uppercase tracking-wider text-accent">Step 3</span>
-                <h2 className="mt-1 font-display text-xl font-semibold text-foreground">
-                  Prompt Template & Placeholders
-                </h2>
+              {resolutionOptions.length > 0 && (
+                <Field label="Resolution">
+                  <select {...register("resolution")} className="input">
+                    {resolutionOptions.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+
+              <div className="sm:col-span-2 lg:col-span-4 rounded-xl border border-line bg-base/60 p-4">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-muted">
+                  Reference image capability
+                </p>
                 <p className="mt-1 text-xs text-muted">
-                  Use <span className="font-mono text-accent">{`{{variable_name}}`}</span> syntax for dynamic placeholders that user inputs will replace.
+                  {capabilities.referenceSyntax
+                    ? `Use @key in the prompt. This model supports up to ${capabilities.maxReferenceImages ?? 0} reference image(s), emitted as ${capabilities.referenceSyntax.token}.`
+                    : "This model does not document a prompt token for reference images. Use text placeholders only."}
                 </p>
               </div>
+            </div>
+          )}
+        </StepCard>
 
+        <StepCard
+          step={3}
+          id="step-3"
+          title="Prompt Template & Placeholders"
+          description="Use {{key}} for text inputs and @key for reference images. Model tokens such as @Image1 are generated automatically."
+          issues={liveIssues.filter((issue) => issue.step === 3)}
+        >
+          <div className="flex flex-col gap-4">
+            <Field
+              label="Prompt Template"
+              required
+              error={errors.promptTemplate?.message}
+            >
+              <textarea
+                {...register("promptTemplate")}
+                rows={4}
+                aria-invalid={Boolean(errors.promptTemplate)}
+                className="input min-h-28 font-mono leading-relaxed"
+                placeholder="Cinematic shot of {{subject}} in {{environment}} with @hero..."
+              />
+            </Field>
+
+            <Field label="Negative Prompt" error={errors.negativePrompt?.message}>
+              <textarea
+                {...register("negativePrompt")}
+                rows={2}
+                className="input font-mono text-xs"
+                placeholder="blurry, distorted, low quality..."
+              />
+            </Field>
+
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={autoDetectPlaceholders}
-                className="rounded-full border border-line-strong bg-base px-4 py-2 text-xs font-semibold text-accent hover:border-accent/40 hover:bg-surface-2 transition-colors"
+                className="rounded-full border border-line-strong bg-base px-4 py-2 text-xs font-semibold text-accent transition-colors hover:border-accent/40 hover:bg-surface-2"
               >
                 Auto-detect placeholders
               </button>
+              <button
+                type="button"
+                onClick={addPlaceholder}
+                className="inline-flex items-center gap-1.5 rounded-full border border-line-strong bg-surface-2 px-3 py-2 text-xs font-medium text-foreground transition-colors hover:border-accent/40"
+              >
+                <span>+</span> Add variable
+              </button>
+              {notice && <p className="text-xs text-cyan">{notice}</p>}
+            </div>
+          </div>
+
+          <div className="mt-8 border-t border-line pt-6">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="font-display text-sm font-semibold uppercase tracking-wider text-foreground">
+                Configured Inputs ({inputs.length})
+              </h3>
             </div>
 
-            <div className="mt-6 flex flex-col gap-4">
-              <div className="flex flex-col gap-2">
-                <label className="font-display text-xs font-semibold uppercase tracking-wider text-muted">
-                  Prompt Template *
-                </label>
-                <textarea
-                  {...register("promptTemplate")}
-                  rows={4}
-                  required
-                  className="font-mono rounded-xl border border-line-strong bg-base p-4 text-sm text-foreground outline-none focus:border-accent/60 leading-relaxed"
-                  placeholder="Cinematic shot of {{subject}} in {{environment}}..."
-                />
-                {errors.promptTemplate && <p className="mt-1 text-xs text-red-400">{errors.promptTemplate.message}</p>}
-              </div>
+            {inputs.length === 0 ? (
+              <p className="text-xs text-faint">
+                No variables configured. Click &quot;Auto-detect&quot; or
+                &quot;Add variable&quot;.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-4">
+                {inputs.map((input, index) => (
+                  <div
+                    key={`${input.key}-${index}`}
+                    className="flex flex-col gap-3 rounded-xl border border-line bg-base p-4 sm:p-5"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-bold text-accent">
+                          {input.type === "IMAGE"
+                            ? `@${input.key}`
+                            : `{{${input.key}}}`}
+                        </span>
+                        <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[10px] uppercase text-muted">
+                          {input.type}
+                        </span>
+                        <span className="font-mono text-[10px] uppercase text-faint">
+                          {input.required ? "Required" : "Optional"}
+                        </span>
+                      </div>
 
-              <div className="flex flex-col gap-2">
-                <label className="font-display text-xs font-semibold uppercase tracking-wider text-muted">
-                  Negative Prompt
-                </label>
-                <textarea
-                  {...register("negativePrompt")}
-                  rows={2}
-                  className="font-mono rounded-xl border border-line-strong bg-base p-4 text-xs text-foreground outline-none focus:border-accent/60"
-                  placeholder="blurry, distorted, low quality..."
-                />
-                {errors.negativePrompt && <p className="mt-1 text-xs text-red-400">{errors.negativePrompt.message}</p>}
-              </div>
-            </div>
+                      <button
+                        type="button"
+                        onClick={() => removePlaceholder(input.key)}
+                        className="text-xs text-muted transition-colors hover:text-red-400"
+                      >
+                        Remove
+                      </button>
+                    </div>
 
-            <div className="mt-8 border-t border-line pt-6">
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="font-display text-sm font-semibold uppercase tracking-wider text-foreground">
-                  Configured Inputs ({placeholders.length})
-                </h3>
-                <button
-                  type="button"
-                  onClick={addPlaceholder}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-surface-2 border border-line-strong px-3 py-1.5 text-xs font-medium text-foreground hover:border-accent/40"
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <Field
+                        label="Key"
+                        error={errors.inputs?.[index]?.key?.message}
+                      >
+                        <input
+                          type="text"
+                          {...register(`inputs.${index}.key`)}
+                          aria-invalid={Boolean(errors.inputs?.[index]?.key)}
+                          className="input font-mono text-xs"
+                        />
+                      </Field>
+
+                      <Field
+                        label="User label"
+                        error={errors.inputs?.[index]?.label?.message}
+                      >
+                        <input
+                          {...register(`inputs.${index}.label`)}
+                          type="text"
+                          className="input text-xs"
+                        />
+                      </Field>
+
+                      <Field label="Input type">
+                        <select
+                          value={input.type}
+                          onChange={(event) => {
+                            const type = event.target.value as FormInput["type"]
+                            setValue(`inputs.${index}.type`, type, {
+                              shouldValidate: true,
+                            })
+                            const mapsTo = String(
+                              getValues(`inputs.${index}.mapsTo`) ?? "",
+                            ).toUpperCase()
+                            if (type === "IMAGE" && mapsTo === "PROMPT_TEXT") {
+                              setValue(
+                                `inputs.${index}.mapsTo`,
+                                "REFERENCE_IMAGE",
+                              )
+                            }
+                            if (type !== "IMAGE" && mapsTo === "REFERENCE_IMAGE") {
+                              setValue(`inputs.${index}.mapsTo`, "PROMPT_TEXT")
+                            }
+                          }}
+                          className="input text-xs"
+                        >
+                          <option value="TEXT">Text prompt</option>
+                          <option value="IMAGE">Image</option>
+                          <option value="SELECT">Dropdown select</option>
+                          <option value="NUMBER">Number slider</option>
+                          <option value="TOGGLE">Toggle switch</option>
+                        </select>
+                      </Field>
+
+                      <Field label="Maps to">
+                        <select
+                          value={input.mapsTo ?? "PROMPT_TEXT"}
+                          onChange={(event) =>
+                            setValue(
+                              `inputs.${index}.mapsTo`,
+                              event.target.value as FormInput["mapsTo"],
+                              { shouldValidate: true },
+                            )
+                          }
+                          className="input text-xs"
+                        >
+                          <option value="PROMPT_TEXT">Prompt text</option>
+                          <option value="REFERENCE_IMAGE">Reference image</option>
+                          <option value="START_FRAME">Start frame</option>
+                          <option value="END_FRAME">End frame</option>
+                          <option value="MODEL_PARAM">Model parameter</option>
+                        </select>
+                      </Field>
+                    </div>
+
+                    {input.type === "IMAGE" && (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <Field
+                          label="Reference slot (0-based)"
+                          error={errors.inputs?.[index]?.slot?.message}
+                        >
+                          <input
+                            type="number"
+                            min={0}
+                            {...register(`inputs.${index}.slot`, {
+                              setValueAs: (value) =>
+                                value === "" ? undefined : Number(value),
+                            })}
+                            className="input font-mono text-xs"
+                          />
+                        </Field>
+                        <p className="self-end pb-2 text-[11px] text-faint">
+                          {capabilities.referenceSyntax
+                            ? `Emits ${capabilities.referenceSyntax.token.replace(
+                                "{n}",
+                                String(
+                                  (capabilities.referenceSyntax.startIndex ?? 1) +
+                                    (input.slot ?? 0),
+                                ),
+                              )}.`
+                            : "This model has no documented image token."}
+                        </p>
+                      </div>
+                    )}
+
+                    {input.type === "SELECT" && (
+                      <Field
+                        label="Dropdown options (comma-separated)"
+                        error={
+                          errors.inputs?.[index]?.config?.options
+                            ?.message as string | undefined
+                        }
+                      >
+                        <input
+                          type="text"
+                          {...register(`inputs.${index}.config.options`)}
+                          placeholder="calm wave, powerful storm, crystal ripple"
+                          className="input text-xs"
+                        />
+                      </Field>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </StepCard>
+
+        <StepCard
+          step={4}
+          id="step-4"
+          title="Live Prompt Assembly Playground"
+          description="Sample values are used for preview only; actual user values are neutralized before insertion."
+          issues={liveIssues.filter((issue) => issue.step === 4)}
+        >
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="rounded-xl border border-line-strong bg-surface-2/40 p-5">
+              <p className="font-mono text-xs font-semibold uppercase tracking-wider text-accent">
+                Compiled prompt for{" "}
+                {selectedModel?.modelId.split("/").pop() ?? "model"}
+              </p>
+              <p className="mt-3 whitespace-pre-wrap rounded-lg border border-line bg-base p-4 font-mono text-xs leading-relaxed text-foreground">
+                {compiled.prompt || "Add a prompt to see the compiled output."}
+              </p>
+              <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-[11px] text-faint">
+                <span>Tokens count: ~{Math.ceil(promptTemplate.length / 4)}</span>
+                <span
+                  className={
+                    compiled.issues.length === 0 ? "text-cyan" : "text-amber-400"
+                  }
                 >
-                  <span>+</span> Add Variable
-                </button>
+                  {compiled.issues.length === 0
+                    ? "Syntax verified"
+                    : `${compiled.issues.length} issue(s)`}
+                </span>
               </div>
+            </div>
 
-              {placeholders.length === 0 ? (
-                <p className="text-xs text-faint">
-                  No variables configured. Click &quot;Auto-detect&quot; or &quot;Add Variable&quot;.
+            <div className="rounded-xl border border-line bg-base/60 p-5">
+              <p className="font-mono text-xs font-semibold uppercase tracking-wider text-muted">
+                Prompt issues
+              </p>
+              {compiled.issues.length === 0 ? (
+                <p className="mt-3 text-xs text-faint">
+                  No binding issues detected.
                 </p>
               ) : (
-                <div className="space-y-4">
-                  {placeholders.map((p, idx) => (
-                    <div
-                      key={p.key}
-                      className="rounded-xl border border-line bg-base p-4 sm:p-5 flex flex-col gap-3"
-                    >
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-accent">
-                            {`{{${p.key}}}`}
-                          </span>
-                          <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-muted uppercase">
-                            {p.type}
-                          </span>
-                          {p.required ? (
-                            <span className="text-[10px] text-accent font-mono uppercase">Required</span>
-                          ) : (
-                            <span className="text-[10px] text-faint font-mono uppercase">Optional</span>
-                          )}
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => removePlaceholder(p.key)}
-                          className="text-xs text-muted hover:text-red-400"
-                        >
-                          Remove
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-                        <div>
-                          <label className="text-[10px] font-mono uppercase text-faint">Variable Key</label>
-                          <input
-                            type="text"
-                            {...register(`inputs.${idx}.key`)}
-                            className="w-full font-mono rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-foreground outline-none"
-                          />
-                          {errors.inputs?.[idx]?.key && <p className="mt-0.5 text-xs text-red-400">{errors.inputs[idx].key.message}</p>}
-                        </div>
-
-                        <div>
-                          <label className="text-[10px] font-mono uppercase text-faint">User Label</label>
-                          <input
-                            {...register(`inputs.${idx}.label`)}
-                            type="text"
-                            className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-foreground outline-none"
-                          />
-                          {errors.inputs?.[idx]?.label && <p className="mt-0.5 text-xs text-red-400">{errors.inputs[idx].label.message}</p>}
-                        </div>
-
-                        <div>
-                          <label className="text-[10px] font-mono uppercase text-faint">Input Type</label>
-                          <select
-                            {...register(`inputs.${idx}.type`)}
-                            className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-foreground outline-none"
-                          >
-                            <option value="TEXT">Text prompt</option>
-                            <option value="IMAGE">Image (Start frame / Reference)</option>
-                            <option value="SELECT">Dropdown select</option>
-                            <option value="NUMBER">Number slider</option>
-                            <option value="TOGGLE">Toggle switch</option>
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="text-[10px] font-mono uppercase text-faint">Maps To AI Slot</label>
-                          <select
-                            {...register(`inputs.${idx}.mapsTo`)}
-                            className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-foreground outline-none"
-                          >
-                            <option value="prompt_text">Prompt Text Fragment</option>
-                            <option value="start_frame">Start Frame Image</option>
-                            <option value="reference_image">Reference Image</option>
-                            <option value="end_frame">End Frame Image</option>
-                            <option value="model_param">Model Parameter</option>
-                          </select>
-                        </div>
-                      </div>
-
-                      {p.type === "SELECT" && (
-                        <div>
-                          <label className="text-[10px] font-mono uppercase text-faint">
-                            Dropdown Options (comma-separated)
-                          </label>
-                          <input
-                            type="text"
-                            {...register(`inputs.${idx}.config.options`)}
-                            placeholder="calm wave, powerful storm, crystal ripple"
-                            className="w-full rounded-lg border border-line bg-surface px-3 py-1.5 text-xs text-foreground outline-none"
-                          />
-                        </div>
+                <ul className="mt-3 space-y-2 text-xs text-amber-300">
+                  {compiled.issues.slice(0, 8).map((issue, index) => (
+                    <li key={`${issue.code}-${issue.key ?? index}`}>
+                      {issue.message}
+                      {issue.hint && (
+                        <span className="block text-[11px] text-faint">
+                          {issue.hint}
+                        </span>
                       )}
-                    </div>
+                    </li>
                   ))}
-                </div>
+                </ul>
               )}
             </div>
           </div>
+        </StepCard>
 
-          {/* Step 4: Live Prompt Assembly Playground */}
-          <div className="rounded-2xl border border-line bg-surface p-6 sm:p-8">
-            <span className="font-mono text-xs uppercase tracking-wider text-accent">Step 4</span>
-            <h2 className="mt-1 font-display text-xl font-semibold text-foreground">
-              Live Prompt Assembly Playground
-            </h2>
-            <p className="mt-1 text-xs text-muted">
-              Test how user inputs will compile into the final AI model prompt in production.
-            </p>
-
-            <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <div className="flex flex-col justify-between rounded-xl border border-line-strong bg-surface-2/40 p-5">
-                <div>
-                  <p className="font-mono text-xs font-semibold uppercase tracking-wider text-accent">
-                    Compiled Output Prompt Sent to{" "}
-                    {selectedModel?.modelId.split("/").pop() ?? "model"}
-                  </p>
-                  <p className="mt-3 font-mono text-xs text-foreground leading-relaxed whitespace-pre-wrap bg-base p-4 rounded-lg border border-line">
-                    {liveCompiledPrompt}
-                  </p>
-                </div>
-
-                <div className="mt-4 border-t border-line pt-3 text-[11px] text-faint flex items-center justify-between">
-                  <span>Tokens count: ~{Math.ceil(promptTemplate.length / 4)}</span>
-                  <span className="text-cyan">Syntax verified</span>
-                </div>
+        <div className="sticky bottom-0 z-20 -mx-4 border-t border-line bg-base/95 px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] backdrop-blur sm:-mx-6 sm:px-6">
+          {liveIssues.length > 0 && (
+            <div
+              role="alert"
+              aria-live="assertive"
+              className="mb-4 rounded-xl border border-red-500/30 bg-red-500/10 p-4"
+            >
+              <p className="text-sm font-semibold text-red-200">
+                Fix {liveIssues.length} field
+                {liveIssues.length === 1 ? "" : "s"} before saving
+              </p>
+              <div className="mt-2 space-y-2">
+                {issueGroups.map((group) => (
+                  <div key={group.step}>
+                    <p className="font-mono text-[10px] uppercase tracking-wider text-red-300">
+                      Step {group.step}: {STEP_LABELS[group.step]}
+                    </p>
+                    <ul className="mt-1 space-y-1">
+                      {group.issues.map((issue, index) => (
+                        <li key={`${issue.path}-${index}`}>
+                          <button
+                            type="button"
+                            onClick={() => focusField(issue.path)}
+                            className="text-left text-xs text-red-200 underline decoration-red-400/40 underline-offset-2 hover:text-white"
+                          >
+                            {issue.message}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
               </div>
             </div>
-          </div>
+          )}
 
-          {/* Publish immediately & actions */}
-          <div className="rounded-2xl border border-line bg-surface p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-6">
-            <label className="flex items-center gap-3 cursor-pointer">
-              <input
-                type="checkbox"
-                {...register("publishImmediately")}
-                className="h-4 w-4 accent-[var(--color-accent)]"
-              />
-              <div>
-                <p className="text-sm font-semibold text-foreground">
-                  Publish Immediately to Public Library
-                </p>
-                <p className="text-xs text-muted">
-                  Make this template instantly available for users to recreate.
-                </p>
-              </div>
-            </label>
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            {!isEdit ? (
+              <label className="flex cursor-pointer items-center gap-3">
+                <input
+                  type="checkbox"
+                  {...register("publishImmediately")}
+                  className="h-4 w-4 accent-[var(--color-accent)]"
+                />
+                <div>
+                  <p className="text-sm font-semibold text-foreground">
+                    Publish immediately
+                  </p>
+                  <p className="text-xs text-muted">
+                    Requires a reference video and poster.
+                  </p>
+                </div>
+              </label>
+            ) : (
+              <p className="text-xs text-muted">
+                Saving updates the draft version.
+              </p>
+            )}
 
-            {error && <p className="text-xs text-red-400">{error}</p>}
-
-            <div className="flex items-center gap-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+              {error && <p className="text-xs text-red-400">{error}</p>}
               <Link
                 href="/admin/templates"
-                className="rounded-full border border-line-strong bg-base px-6 py-3 text-sm font-semibold text-muted hover:text-foreground transition-colors"
+                className="rounded-full border border-line-strong bg-base px-6 py-3 text-center text-sm font-semibold text-muted transition-colors hover:text-foreground"
               >
                 Cancel
               </Link>
 
               <button
                 type="submit"
-                disabled={saving || uploading !== null}
-                className="inline-flex items-center justify-center rounded-full bg-accent px-8 py-3 text-sm font-semibold text-black hover:bg-accent-dim transition-colors disabled:opacity-50"
+                disabled={isBusy}
+                className="inline-flex items-center justify-center rounded-full bg-accent px-8 py-3 text-sm font-semibold text-black transition-colors hover:bg-accent-dim disabled:opacity-50"
               >
                 {saving
-                  ? isEdit
-                    ? "Saving..."
-                    : "Creating Template..."
+                  ? "Saving..."
                   : isEdit
                     ? "Save Template"
                     : "Create Template"}
@@ -873,6 +1379,87 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
           </div>
         </div>
       </form>
+
+      <BusyOverlay
+        open={activeUpload !== null}
+        title={
+          activeUpload === "poster"
+            ? "Uploading poster image"
+            : "Uploading reference video"
+        }
+        description="Keep this tab open. Press Escape to cancel."
+        progress={overlayProgress}
+        onCancel={() => uploadAbortRef.current?.abort()}
+      />
     </div>
+  )
+}
+
+function StepCard({
+  step,
+  id,
+  title,
+  description,
+  issues,
+  children,
+}: {
+  step: number
+  id: string
+  title: string
+  description: string
+  issues: Array<{ message: string }>
+  children: ReactNode
+}) {
+  return (
+    <section
+      id={id}
+      className={`rounded-2xl border bg-surface p-6 sm:p-8 ${
+        issues.length > 0 ? "border-red-500/40" : "border-line"
+      }`}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <span className="font-mono text-xs uppercase tracking-wider text-accent">
+            Step {step}
+          </span>
+          <h2 className="mt-1 font-display text-xl font-semibold text-foreground">
+            {title}
+          </h2>
+          <p className="mt-1 max-w-2xl text-xs text-muted">{description}</p>
+        </div>
+        {issues.length > 0 && (
+          <span className="rounded-full border border-red-500/30 bg-red-500/10 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-red-300">
+            {issues.length} issue{issues.length === 1 ? "" : "s"}
+          </span>
+        )}
+      </div>
+
+      <div className="mt-6">{children}</div>
+    </section>
+  )
+}
+
+function Field({
+  label,
+  required,
+  error,
+  className,
+  children,
+}: {
+  label: string
+  required?: boolean
+  error?: string
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <label className={`flex flex-col gap-2 ${className ?? ""}`}>
+      <span className="font-display text-xs font-semibold uppercase tracking-wider text-muted">
+        {label}
+        {required ? " *" : ""}
+      </span>
+      {children}
+      {error && <span className="text-xs text-red-400">{error}</span>}
+    </label>
   )
 }

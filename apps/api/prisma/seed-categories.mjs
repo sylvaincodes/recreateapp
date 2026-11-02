@@ -13,7 +13,7 @@ const categories = [
   { slug: "anime_stylized", name: "Anime & Stylized", sortOrder: 3 },
   { slug: "product_commercial", name: "Product & Commercial", sortOrder: 4 },
   { slug: "nature_vfx", name: "Nature & VFX", sortOrder: 5 },
-  { slug: "sci_fi_cyberpunk", name: "Sci‑Fi & Cyberpunk", sortOrder: 6 },
+  { slug: "sci_fi_cyberpunk", name: "Sci-Fi & Cyberpunk", sortOrder: 6 },
   { slug: "travel_adventure", name: "Travel & Adventure", sortOrder: 7 },
   { slug: "family_pets", name: "Family & Pets", sortOrder: 8 },
   { slug: "education_tutorial", name: "Education & Tutorial", sortOrder: 9 },
@@ -22,9 +22,14 @@ const categories = [
 ];
 
 for (const cat of categories) {
-  await prisma.category.create({
-    data: {
+  await prisma.category.upsert({
+    where: { slug: cat.slug },
+    create: {
       slug: cat.slug,
+      name: cat.name,
+      sortOrder: cat.sortOrder,
+    },
+    update: {
       name: cat.name,
       sortOrder: cat.sortOrder,
     },

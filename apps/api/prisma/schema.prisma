@@ -105,6 +105,21 @@ model Asset {
 }
 
 // ============================================================================
+// UploadSession — presigned uploads pending completion/cleanup
+// ============================================================================
+model UploadSession {
+  id          String    @id @default(uuid())
+  owner       String
+  kind        String
+  storageKey  String    @unique
+  expiresAt   DateTime
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([completedAt, expiresAt])
+}
+
+// ============================================================================
 // AuditLog — append-only audit trail
 // ============================================================================
 model AuditLog {

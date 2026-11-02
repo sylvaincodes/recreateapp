@@ -27,6 +27,10 @@ interface ModelFormState {
   aspectRatios: string
   durations: string
   resolutions: string
+  referenceImagesField: string
+  referenceImagesIsArray: boolean
+  maxReferenceImages: string
+  referenceSyntax: string
   extraParams: string
   docsUrl: string
   notes: string
@@ -49,6 +53,10 @@ const EMPTY_FORM: ModelFormState = {
   aspectRatios: "",
   durations: "",
   resolutions: "",
+  referenceImagesField: "",
+  referenceImagesIsArray: false,
+  maxReferenceImages: "0",
+  referenceSyntax: "",
   extraParams: "",
   docsUrl: "",
   notes: "",
@@ -91,6 +99,12 @@ function toFormState(model: ProviderModel): ModelFormState {
     aspectRatios: (capabilities.aspectRatios ?? []).join(", "),
     durations: (capabilities.durations ?? []).join(", "),
     resolutions: (capabilities.resolutions ?? []).join(", "),
+    referenceImagesField: capabilities.referenceImagesField ?? "",
+    referenceImagesIsArray: capabilities.referenceImagesIsArray ?? false,
+    maxReferenceImages: String(capabilities.maxReferenceImages ?? 0),
+    referenceSyntax: capabilities.referenceSyntax
+      ? JSON.stringify(capabilities.referenceSyntax, null, 2)
+      : "",
     extraParams: capabilities.extraParams
       ? JSON.stringify(capabilities.extraParams, null, 2)
       : "",
@@ -196,6 +210,34 @@ export function ModelsManager() {
         extraParams = parsed as Record<string, unknown>
       }
 
+      let referenceSyntax: ModelCapabilities["referenceSyntax"] = null
+      if (form.referenceSyntax.trim()) {
+        const parsed: unknown = JSON.parse(form.referenceSyntax)
+        if (
+          typeof parsed !== "object" ||
+          parsed === null ||
+          Array.isArray(parsed) ||
+          typeof (parsed as { token?: unknown }).token !== "string"
+        ) {
+          throw new Error(
+            'Reference syntax must be a JSON object with a "token" string.',
+          )
+        }
+        const syntax = parsed as {
+          token: string
+          startIndex?: number
+          requiresMention?: boolean
+          sourceUrl?: string
+        }
+        referenceSyntax = {
+          token: syntax.token,
+          startIndex:
+            typeof syntax.startIndex === "number" ? syntax.startIndex : 1,
+          requiresMention: syntax.requiresMention ?? true,
+          sourceUrl: syntax.sourceUrl,
+        }
+      }
+
       const capabilities: Partial<ModelCapabilities> = {
         mode: form.mode,
         promptField: form.promptField.trim() || "prompt",
@@ -211,6 +253,13 @@ export function ModelsManager() {
           Number.isNaN(Number(value)) ? value : Number(value),
         ),
         resolutions: splitList(form.resolutions),
+        referenceImagesField: form.referenceImagesField.trim() || null,
+        referenceImagesIsArray: form.referenceImagesIsArray,
+        maxReferenceImages: Math.max(
+          0,
+          Number.parseInt(form.maxReferenceImages, 10) || 0,
+        ),
+        referenceSyntax,
         extraParams,
         docsUrl: form.docsUrl.trim() || null,
         notes: form.notes.trim() || null,
@@ -505,6 +554,61 @@ export function ModelsManager() {
                 }
                 placeholder="720p, 1080p"
                 className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field label="Reference images field">
+              <input
+                value={form.referenceImagesField}
+                onChange={(event) =>
+                  updateField("referenceImagesField", event.target.value)
+                }
+                placeholder="image_urls"
+                className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field label="Reference images is an array">
+              <label className="flex h-[42px] items-center gap-2 rounded-xl border border-line-strong bg-base px-4 text-sm text-muted">
+                <input
+                  type="checkbox"
+                  checked={form.referenceImagesIsArray}
+                  onChange={(event) =>
+                    updateField(
+                      "referenceImagesIsArray",
+                      event.target.checked,
+                    )
+                  }
+                  className="h-4 w-4 accent-[var(--color-accent)]"
+                />
+                Send as array
+              </label>
+            </Field>
+
+            <Field label="Max reference images">
+              <input
+                type="number"
+                min={0}
+                value={form.maxReferenceImages}
+                onChange={(event) =>
+                  updateField("maxReferenceImages", event.target.value)
+                }
+                className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field
+              label="Reference syntax (JSON)"
+              className="sm:col-span-2 lg:col-span-3"
+            >
+              <textarea
+                value={form.referenceSyntax}
+                onChange={(event) =>
+                  updateField("referenceSyntax", event.target.value)
+                }
+                rows={4}
+                placeholder='{ "token": "@Image{n}", "startIndex": 1, "requiresMention": true, "sourceUrl": "https://fal.ai/models/..." }'
+                className="input min-h-28 py-3 font-mono text-xs"
               />
             </Field>
 

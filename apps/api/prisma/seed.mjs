@@ -15,10 +15,20 @@ const models = [
     promptField: "prompt",
     sourceVideoField: "video_url",
     sourceVideoIsArray: false,
+    referenceImagesField: "image_urls",
+    referenceImagesIsArray: true,
+    maxReferenceImages: 4,
+    referenceSyntax: {
+      token: "@Image{n}",
+      startIndex: 1,
+      requiresMention: true,
+      sourceUrl:
+        "https://fal.ai/models/fal-ai/kling-video/o3/pro/video-to-video/reference/api",
+    },
     docsUrl:
       "https://fal.ai/models/fal-ai/kling-video/o3/pro/video-to-video/reference",
     notes:
-      "Use a 3-15 second reference video. Optional image_urls and enable_safety_checker.",
+      "Use a 3-15 second reference video. Optional image_urls (max 4, referenced as @Image1-@Image4) and enable_safety_checker.",
   },
   {
     providerKey: "FAL",
@@ -28,10 +38,20 @@ const models = [
     promptField: "prompt",
     sourceVideoField: "video_url",
     sourceVideoIsArray: false,
+    referenceImagesField: "image_urls",
+    referenceImagesIsArray: true,
+    maxReferenceImages: 4,
+    referenceSyntax: {
+      token: "@Image{n}",
+      startIndex: 1,
+      requiresMention: true,
+      sourceUrl:
+        "https://fal.ai/models/fal-ai/kling-video/o3/standard/video-to-video/reference/api",
+    },
     docsUrl:
       "https://fal.ai/models/fal-ai/kling-video/o3/standard/video-to-video/reference",
     notes:
-      "Use a 3-15 second reference video. Cheaper than the Pro variant.",
+      "Use a 3-15 second reference video. Cheaper than the Pro variant. Optional image_urls (max 4).",
   },
   {
     providerKey: "FAL",
@@ -41,10 +61,20 @@ const models = [
     promptField: "prompt",
     sourceVideoField: "video_url",
     sourceVideoIsArray: false,
+    referenceImagesField: "image_urls",
+    referenceImagesIsArray: true,
+    maxReferenceImages: 4,
+    referenceSyntax: {
+      token: "@Image{n}",
+      startIndex: 1,
+      requiresMention: true,
+      sourceUrl:
+        "https://fal.ai/models/fal-ai/kling-video/o3/pro/video-to-video/edit/api",
+    },
     docsUrl:
       "https://fal.ai/models/fal-ai/kling-video/o3/pro/video-to-video/edit",
     notes:
-      "Edit a source video with a prompt. Supports image_urls, keep_audio, and elements.",
+      "Edit a source video with a prompt. Supports image_urls (max 4, @Image1-@Image4), keep_audio, and elements.",
   },
   {
     providerKey: "FAL",
@@ -54,10 +84,20 @@ const models = [
     promptField: "prompt",
     sourceVideoField: "video_url",
     sourceVideoIsArray: false,
+    referenceImagesField: "image_urls",
+    referenceImagesIsArray: true,
+    maxReferenceImages: 4,
+    referenceSyntax: {
+      token: "@Image{n}",
+      startIndex: 1,
+      requiresMention: true,
+      sourceUrl:
+        "https://fal.ai/models/fal-ai/kling-video/o3/standard/video-to-video/edit/api",
+    },
     docsUrl:
       "https://fal.ai/models/fal-ai/kling-video/o3/standard/video-to-video/edit",
     notes:
-      "Edit a source video with a prompt. Supports image_urls, keep_audio, and elements.",
+      "Edit a source video with a prompt. Supports image_urls (max 4), keep_audio, and elements.",
   },
   {
     providerKey: "FAL",
@@ -74,9 +114,13 @@ const models = [
     aspectRatios: ["16:9", "9:16", "1:1"],
     durations: [0, 5, 10],
     resolutions: ["720p", "1080p"],
+    referenceImagesField: "reference_image_url",
+    referenceImagesIsArray: false,
+    maxReferenceImages: 1,
+    referenceSyntax: null,
     docsUrl: "https://fal.ai/models/fal-ai/wan/v2.7/edit-video",
     notes:
-      "Use duration 0 to match the input video. Optional reference_image_url.",
+      "Use duration 0 to match the input video. Optional reference_image_url; no documented prompt token.",
   },
   {
     providerKey: "FAL",
@@ -88,9 +132,13 @@ const models = [
     sourceVideoIsArray: false,
     resolutionField: "resolution",
     extraParams: { video_type: "video_edit" },
+    referenceImagesField: "image_urls",
+    referenceImagesIsArray: true,
+    maxReferenceImages: 0,
+    referenceSyntax: null,
     docsUrl: "https://fal.ai/models/fal-ai/wan-vace-apps/video-edit",
     notes:
-      "VACE editing pipeline. Supports image_urls, video_type, resolution, and acceleration.",
+      "VACE editing pipeline. Supports image_urls, video_type, resolution, and acceleration; no documented prompt token.",
   },
   {
     providerKey: "FAL",
@@ -129,8 +177,18 @@ const models = [
     promptField: "prompt",
     sourceVideoField: "video_url",
     sourceVideoIsArray: false,
+    referenceImagesField: "reference_image_urls",
+    referenceImagesIsArray: true,
+    maxReferenceImages: 5,
+    referenceSyntax: {
+      token: "@Image{n}",
+      startIndex: 1,
+      requiresMention: true,
+      sourceUrl: "https://fal.ai/models/alibaba/happy-horse/video-edit/api",
+    },
     docsUrl: "https://fal.ai/models/alibaba/happy-horse/video-edit",
-    notes: "Accepts optional reference_image_urls for guided edits.",
+    notes:
+      "Accepts optional reference_image_urls (max 5, @Image1-@Image5) for guided edits.",
   },
   {
     providerKey: "FAL",
@@ -207,6 +265,66 @@ const models = [
       "https://fal.ai/models/fal-ai/wan/v2.2-a14b/video-to-video",
     notes: "General-purpose restyle with an adjustable strength value.",
   },
+  {
+    providerKey: "FAL",
+    displayName: "Seedance 2.0 - Reference to Video",
+    modelId: "bytedance/seedance-2.0/reference-to-video",
+    mode: "REFERENCE_TO_VIDEO",
+    promptField: "prompt",
+    sourceVideoField: "video_urls",
+    sourceVideoIsArray: true,
+    aspectRatioField: "aspect_ratio",
+    durationField: "duration",
+    durationValueType: "string",
+    resolutionField: "resolution",
+    aspectRatios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+    durations: [4, 5, 8, 10, 15],
+    resolutions: ["480p", "720p", "1080p"],
+    referenceImagesField: "image_urls",
+    referenceImagesIsArray: true,
+    maxReferenceImages: 9,
+    referenceSyntax: {
+      token: "@Image{n}",
+      startIndex: 1,
+      requiresMention: true,
+      sourceUrl:
+        "https://fal.ai/models/bytedance/seedance-2.0/reference-to-video/api",
+    },
+    docsUrl:
+      "https://fal.ai/models/bytedance/seedance-2.0/reference-to-video",
+    notes:
+      "Reference-to-video with up to 9 reference images, addressed as @Image1-@Image9.",
+  },
+  {
+    providerKey: "FAL",
+    displayName: "Seedance 2.5 - Reference to Video",
+    modelId: "bytedance/seedance-2.5/reference-to-video",
+    mode: "REFERENCE_TO_VIDEO",
+    promptField: "prompt",
+    sourceVideoField: "video_urls",
+    sourceVideoIsArray: true,
+    aspectRatioField: "aspect_ratio",
+    durationField: "duration",
+    durationValueType: "string",
+    resolutionField: "resolution",
+    aspectRatios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+    durations: [4, 5, 8, 10, 15],
+    resolutions: ["480p", "720p", "1080p"],
+    referenceImagesField: "image_urls",
+    referenceImagesIsArray: true,
+    maxReferenceImages: 50,
+    referenceSyntax: {
+      token: "[Image{n}]",
+      startIndex: 1,
+      requiresMention: true,
+      sourceUrl:
+        "https://fal.ai/models/bytedance/seedance-2.5/reference-to-video/api",
+    },
+    docsUrl:
+      "https://fal.ai/models/bytedance/seedance-2.5/reference-to-video",
+    notes:
+      "Reference-to-video with up to 50 total references, addressed as [Image1]-[Image50].",
+  },
 ];
 
 function toCapabilities(model) {
@@ -223,6 +341,10 @@ function toCapabilities(model) {
     aspectRatios: model.aspectRatios ?? [],
     durations: model.durations ?? [],
     resolutions: model.resolutions ?? [],
+    referenceImagesField: model.referenceImagesField ?? null,
+    referenceImagesIsArray: model.referenceImagesIsArray ?? false,
+    maxReferenceImages: model.maxReferenceImages ?? 0,
+    referenceSyntax: model.referenceSyntax ?? null,
     extraParams: model.extraParams ?? null,
     docsUrl: model.docsUrl ?? null,
     notes: model.notes ?? null,

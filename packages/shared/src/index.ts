@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import type { ReferenceSyntax } from './placeholders.ts';
+import { placeholderKeySchema } from './placeholders.ts';
+import { slugSchema } from './slug.ts';
+
+export * from './placeholders.ts';
+export * from './slug.ts';
 
 // ============================================================================
 // Template Input (shared between web and API)
@@ -7,16 +13,28 @@ import { z } from 'zod';
 export const inputTypeEnum = z.enum(['TEXT', 'IMAGE', 'SELECT', 'NUMBER', 'TOGGLE']);
 export type InputType = z.infer<typeof inputTypeEnum>;
 
+const mapsToUnionSchema = z.union([
+  z.enum(['PROMPT_TEXT', 'REFERENCE_IMAGE', 'START_FRAME', 'END_FRAME', 'MODEL_PARAM']),
+  z.enum(['prompt_text', 'reference_image', 'start_frame', 'end_frame', 'model_param']),
+]);
+
+const mapsToSchema = mapsToUnionSchema.transform((value) => value.toUpperCase() as
+  | 'PROMPT_TEXT'
+  | 'REFERENCE_IMAGE'
+  | 'START_FRAME'
+  | 'END_FRAME'
+  | 'MODEL_PARAM');
+
 export const templateInputSchema = z.object({
-  key: z.string().min(1, "Key identifier is required (e.g., 'character_1')"),
+  key: placeholderKeySchema,
   type: inputTypeEnum,
   label: z.string().min(1, "Display label is required"),
   helpText: z.string().optional(),
   required: z.boolean().default(true),
-  sortOrder: z.number().default(0),
+  sortOrder: z.number().int().nonnegative().default(0),
   config: z.record(z.any()).optional(),
-  mapsTo: z.enum(['prompt_text', 'reference_image', 'start_frame', 'end_frame', 'model_param']),
-  slot: z.number().optional(),
+  mapsTo: mapsToSchema,
+  slot: z.number().int().nonnegative().optional(),
   promptHint: z.string().optional(),
 });
 
@@ -33,27 +51,25 @@ export type GenerateVideoRequestDto = z.infer<typeof generateVideoRequestSchema>
 // ============================================================================
 
 export const createTemplateSchema = z.object({
-  name: z.string().min(1, "Template name is required"),
-  slug: z.string().min(1, "Slug is required"),
-  description: z.string().optional(),
+  name: z.string().trim().min(1, "Template name is required").max(200),
+  slug: slugSchema,
+  description: z.string().max(2000).optional(),
   categoryId: z.string().optional(),
-  providerKey: z.string().min(1, "Provider key is required"),
   modelId: z.string().uuid("Invalid model ID format"),
   aspectRatio: z.string().min(1, "Aspect ratio is required"),
   durationSeconds: z.number().int().positive("Duration must be positive"),
   resolution: z.string().min(1).optional(),
-  creditTier: z.string().min(1, "Credit tier is required"),
-  creditCost: z.number().int().nonnegative().optional(),
+  creditTier: z.enum(["LITE", "STANDARD", "PREMIUM", "ULTRA"]).default("STANDARD"),
   creditCostOverride: z.number().int().nonnegative().optional(),
   accessLevel: z.enum(["FREE", "PAID"]).optional(),
-  promptTemplate: z.string().min(1, "Prompt template is required"),
-  negativePrompt: z.string().optional(),
+  promptTemplate: z.string().min(1, "Prompt template is required").max(20_000),
+  negativePrompt: z.string().max(20_000).optional(),
   previewAssetId: z.string().optional(),
   posterAssetId: z.string().optional(),
   createdBy: z.string().optional(),
   estimatedProviderCostMicros: z.number().int().nonnegative().optional(),
   publishImmediately: z.boolean().default(false),
-  inputs: z.array(templateInputSchema),
+  inputs: z.array(templateInputSchema).max(100).default([]),
 });
 
 export const updateTemplateSchema = createTemplateSchema.partial();
@@ -287,6 +303,10 @@ export interface ModelCapabilities {
   aspectRatios: string[];
   durations: Array<string | number>;
   resolutions: string[];
+  referenceImagesField?: string | null;
+  referenceImagesIsArray?: boolean;
+  maxReferenceImages?: number;
+  referenceSyntax?: ReferenceSyntax | null;
   extraParams?: Record<string, any> | null;
   docsUrl?: string | null;
   notes?: string | null;
@@ -410,6 +430,8 @@ export interface AdminTemplateVersion {
     mapsToJson?: any;
     config?: any;
     mapsTo?: any;
+    slot?: number | null;
+    promptHint?: string | null;
   }>;
   state?: TemplateVersionState;
   status?: string;

@@ -15,6 +15,8 @@
   --color-cyan: #66e6ff;
   --color-violet: #8b7bff;
 
+  --spacing-section: 1.75rem;
+
   --font-display: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;

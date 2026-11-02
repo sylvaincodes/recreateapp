@@ -27,8 +27,11 @@ export class ModelsController {
   constructor(private readonly modelsService: ModelsService) {}
 
   @Get()
-  async getAll() {
-    return this.modelsService.getAll();
+  async getAll(
+    @Query("status") status?: string,
+    @Query("mode") mode?: string,
+  ) {
+    return this.modelsService.getAll({ status, mode });
   }
 
   @Get(":id")

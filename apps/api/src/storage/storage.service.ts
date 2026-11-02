@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
@@ -6,6 +7,7 @@ import {
 import { ConfigService } from "@nestjs/config";
 import { AssetKind } from "@prisma/client";
 import {
+  DeleteObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
   S3Client,
@@ -105,12 +107,15 @@ export class StorageService {
     return key.startsWith("poster/") ? AssetKind.POSTER : AssetKind.PREVIEW;
   }
 
-  async presign(input: PresignUploadDto) {
+  async presign(input: PresignUploadDto, owner: string) {
     const config = this.getConfig();
+    void this.cleanupExpired().catch(() => undefined);
+
     const now = new Date();
     const year = now.getUTCFullYear();
     const month = String(now.getUTCMonth() + 1).padStart(2, "0");
     const key = `${input.kind}/${year}/${month}/${randomUUID()}-${sanitizeFileName(input.fileName)}`;
+    const expiresIn = 600;
 
     const command = new PutObjectCommand({
       Bucket: config.bucket,
@@ -120,19 +125,43 @@ export class StorageService {
     });
 
     const uploadUrl = await getSignedUrl(this.getClient(config), command, {
-      expiresIn: 600,
+      expiresIn,
+    });
+
+    await this.prisma.uploadSession.create({
+      data: {
+        owner,
+        kind: input.kind,
+        storageKey: key,
+        expiresAt: new Date(Date.now() + expiresIn * 1000),
+      },
     });
 
     return {
       key,
       uploadUrl,
       publicUrl: this.publicUrl(config, key),
-      expiresIn: 600,
+      expiresIn,
     };
   }
 
   async complete(input: CompleteUploadDto, owner: string) {
     const config = this.getConfig();
+
+    const session = await this.prisma.uploadSession.findUnique({
+      where: { storageKey: input.key },
+    });
+    if (!session) {
+      throw new BadRequestException("Upload session was not found");
+    }
+    if (session.owner !== owner) {
+      throw new NotFoundException("Upload session was not found");
+    }
+    if (!session.completedAt && session.expiresAt.getTime() < Date.now()) {
+      throw new BadRequestException(
+        "Upload session expired. Request a new upload URL.",
+      );
+    }
 
     let size: number | null = null;
     let contentType: string | null = null;
@@ -167,6 +196,13 @@ export class StorageService {
         },
       }));
 
+    if (!session.completedAt) {
+      await this.prisma.uploadSession.update({
+        where: { id: session.id },
+        data: { completedAt: new Date() },
+      });
+    }
+
     return {
       assetId: asset.id,
       key: asset.storageKey,
@@ -174,5 +210,41 @@ export class StorageService {
       size,
       contentType,
     };
+  }
+
+  async cleanupExpired(): Promise<number> {
+    const now = new Date();
+    const expired = await this.prisma.uploadSession.findMany({
+      where: {
+        completedAt: null,
+        expiresAt: { lt: now },
+      },
+      take: 50,
+    });
+
+    if (expired.length === 0) return 0;
+
+    const config = this.getConfig();
+    let removed = 0;
+
+    for (const session of expired) {
+      try {
+        await this.getClient(config).send(
+          new DeleteObjectCommand({
+            Bucket: config.bucket,
+            Key: session.storageKey,
+          }),
+        );
+        removed += 1;
+      } catch {
+        // The object may never have been uploaded; still expire the session.
+      }
+    }
+
+    await this.prisma.uploadSession.deleteMany({
+      where: { id: { in: expired.map((session) => session.id) } },
+    });
+
+    return removed;
   }
 }
