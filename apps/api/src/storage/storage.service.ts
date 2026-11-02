@@ -52,8 +52,8 @@ export class StorageService {
     const accountId = this.config.get<string>("R2_ACCOUNT_ID");
     const accessKeyId = this.config.get<string>("R2_ACCESS_KEY_ID");
     const secretAccessKey = this.config.get<string>("R2_SECRET_ACCESS_KEY");
-    const bucket = this.config.get<string>("R2_BUCKET");
-    const publicBaseUrl = this.config.get<string>("R2_PUBLIC_BASE_URL");
+    const bucket = this.config.get<string>("R2_PUBLIC_BUCKET");
+    const publicBaseUrl = this.config.get<string>("R2_PUBLIC_URL");
 
     if (
       !accountId ||
