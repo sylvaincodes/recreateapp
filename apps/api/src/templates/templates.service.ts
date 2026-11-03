@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditLogsService } from "../audit-logs/audit-logs.service.js";
 import {
@@ -20,6 +21,8 @@ import {
   type PublishTemplateInput,
   type TemplateVersionState,
   type UpdateTemplateInput,
+  type CreditCostResult,
+  resolveCreditCost,
 } from "@repo/shared";
 
 function isUniqueConstraintError(error: unknown): boolean {
@@ -36,6 +39,7 @@ export class TemplatesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditLogsService: AuditLogsService,
+    private readonly config: ConfigService,
   ) {}
 
   async createTemplate(userId: string, dto: CreateTemplateInput): Promise<AdminTemplate> {
@@ -159,10 +163,17 @@ export class TemplatesService {
 
   async getAllTemplates(): Promise<AdminTemplate[]> {
     const templates = await this.prisma.template.findMany({
+      where: {},
       include: {
-        publishedVersion: { include: { inputs: true } },
-        draftVersion: { include: { inputs: true } },
-        versions: { include: { inputs: true } },
+        publishedVersion: {
+          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
+        },
+        draftVersion: {
+          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
+        },
+        versions: {
+          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
+        },
       },
       orderBy: { createdAt: "desc" },
     });
@@ -170,13 +181,69 @@ export class TemplatesService {
     return templates.map((template) => this.toAdminTemplate(template));
   }
 
+  async getAllPublishedTemplates(): Promise<AdminTemplate[]> {
+    const templates = await this.prisma.template.findMany({
+      where: {
+        status: "PUBLISHED",
+        publishedVersionId: { not: null },
+      },
+      include: {
+        publishedVersion: {
+          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
+        },
+        draftVersion: {
+          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
+        },
+        versions: {
+          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    return templates.map((template) => this.toAdminTemplate(template));
+  }
+
+  async getTemplateBySlug(slug: string): Promise<AdminTemplate> {
+    const template = await this.prisma.template.findUnique({
+      where: { slug },
+      include: {
+        publishedVersion: {
+          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
+        },
+        draftVersion: {
+          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
+        },
+        versions: {
+          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
+        },
+      },
+    });
+
+    if (!template) {
+      throw new NotFoundException(`Template ${slug} not found`);
+    }
+
+    if (template.status !== "PUBLISHED" || !template.publishedVersionId) {
+      throw new NotFoundException(`Template ${slug} is not published`);
+    }
+
+    return this.toAdminTemplate(template);
+  }
+
   async getTemplate(id: string): Promise<AdminTemplate> {
     const template = await this.prisma.template.findUnique({
       where: { id },
       include: {
-        publishedVersion: { include: { inputs: true } },
-        draftVersion: { include: { inputs: true } },
-        versions: { include: { inputs: true } },
+        publishedVersion: {
+          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
+        },
+        draftVersion: {
+          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
+        },
+        versions: {
+          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
+        },
       },
     });
     if (!template) {
@@ -194,7 +261,7 @@ export class TemplatesService {
       throw new NotFoundException(`Template ${id} not found`);
     }
 
-    if (template.status === "PUBLISHED") {
+    if (template.status === "PUBLISHED" && !template.draftVersionId) {
       throw new BadRequestException(
         "Cannot update a published template directly. Create a new version instead.",
       );
@@ -362,13 +429,10 @@ export class TemplatesService {
       throw new NotFoundException(`Template ${id} not found`);
     }
 
-    if (template.status === "PUBLISHED") {
-      throw new BadRequestException("Template is already published");
-    }
-
-    const draftVersion = template.draftVersionId
-      ? template.versions.find((v) => v.id === template.draftVersionId)
-      : template.versions.find((v) => v.state === "DRAFT");
+    const draftVersion =
+      template.draftVersionId
+        ? template.versions.find((v) => v.id === template.draftVersionId)
+        : template.versions.find((v) => v.state === "DRAFT");
     if (!draftVersion) {
       throw new BadRequestException("No draft version to publish");
     }
@@ -376,6 +440,14 @@ export class TemplatesService {
     await this.validatePublish(template.id, draftVersion.id);
 
     await this.prisma.$transaction(async (tx) => {
+      // Archive any previously published version so published versions stay immutable
+      if (template.publishedVersionId) {
+        await tx.templateVersion.update({
+          where: { id: template.publishedVersionId },
+          data: { state: "ARCHIVED", publishedAt: new Date() },
+        });
+      }
+
       await tx.templateVersion.update({
         where: { id: draftVersion.id },
         data: { state: "PUBLISHED", publishedAt: new Date() },
@@ -413,6 +485,112 @@ export class TemplatesService {
         publishedVersionId: null,
       },
     });
+
+    return this.getTemplate(id);
+  }
+
+  async createNewVersion(id: string, createdBy: string): Promise<AdminTemplate> {
+    const template = await this.prisma.template.findUnique({
+      where: { id },
+      include: {
+        publishedVersion: { include: { inputs: true } },
+      },
+    });
+
+    if (!template) {
+      throw new NotFoundException(`Template ${id} not found`);
+    }
+
+    if (!template.publishedVersionId || !template.publishedVersion) {
+      throw new BadRequestException(
+        `Template ${id} has no published version to clone`,
+      );
+    }
+
+    if (template.draftVersionId) {
+      throw new BadRequestException(
+        `Template ${id} already has a draft version. Publish or discard it first.`,
+      );
+    }
+
+    const source = template.publishedVersion;
+
+    const model = await this.prisma.model.findUnique({
+      where: { id: source.modelId },
+    });
+    if (!model || !model.isActive) {
+      throw new BadRequestException(
+        `Model ${source.modelId} not found or inactive`,
+      );
+    }
+
+    const maxVersion = await this.prisma.templateVersion.aggregate({
+      where: { templateId: id },
+      _max: { versionNumber: true },
+    });
+    const versionNumber = (maxVersion._max.versionNumber ?? 0) + 1;
+
+    const version = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.templateVersion.create({
+        data: {
+          templateId: id,
+          versionNumber,
+          state: "DRAFT",
+          name: source.name,
+          description: source.description,
+          aspectRatio: source.aspectRatio,
+          durationSec: source.durationSec,
+          resolution: source.resolution,
+          modelId: source.modelId,
+          promptTemplate: source.promptTemplate,
+          negativePrompt: source.negativePrompt,
+          modelParams: source.modelParams,
+          creditTier: source.creditTier,
+          creditCostOverride: source.creditCostOverride,
+          accessLevel: source.accessLevel,
+          previewAssetId: source.previewAssetId,
+          posterAssetId: source.posterAssetId,
+          estimatedProviderCostMicros: source.estimatedProviderCostMicros,
+          createdBy,
+          publishedAt: null,
+        },
+        include: { inputs: true },
+      });
+
+      if (source.inputs.length > 0) {
+        await tx.templateInput.createMany({
+          data: source.inputs.map((input) => ({
+            templateVersionId: created.id,
+            key: input.key,
+            type: input.type,
+            label: input.label,
+            helpText: input.helpText,
+            required: input.required,
+            sortOrder: input.sortOrder,
+            config: input.config,
+            mapsTo: input.mapsTo,
+            slot: input.slot,
+            promptHint: input.promptHint,
+          })),
+        });
+      }
+
+      await tx.template.update({
+        where: { id },
+        data: { draftVersionId: created.id },
+      });
+
+      return created;
+    });
+
+    await this.auditLogsService.log(
+      createdBy,
+      "template.version.create",
+      "Template",
+      id,
+      undefined,
+      { sourceVersionId: source.id, newVersionId: version.id, versionNumber },
+    );
 
     return this.getTemplate(id);
   }
@@ -632,12 +810,31 @@ export class TemplatesService {
       description: version.description,
       previewAssetId: version.previewAssetId,
       posterAssetId: version.posterAssetId,
+      posterUrl: version.posterAsset
+        ? this.publicUrlForKey(version.posterAsset.storageKey)
+        : null,
+      previewUrl: version.previewAsset
+        ? this.publicUrlForKey(version.previewAsset.storageKey)
+        : null,
       modelId: version.modelId,
       aspectRatio: version.aspectRatio,
       durationSeconds: version.durationSec,
       durationSec: version.durationSec,
       resolution: version.resolution,
-      creditCost: version.creditCostOverride ?? 0,
+      creditCost: (() => {
+        const result = resolveCreditCost({
+          accessLevel: version.accessLevel,
+          prices: Array.isArray((version.model as any)?.prices)
+            ? (version.model as any).prices
+            : [],
+          now: new Date(),
+          resolution: version.resolution,
+          audio: false,
+          durationSeconds: version.durationSec,
+          creditCostOverride: version.creditCostOverride,
+        });
+        return result.credits;
+      })(),
       creditTier: version.creditTier,
       creditCostOverride: version.creditCostOverride,
       accessLevel: version.accessLevel,
@@ -655,5 +852,14 @@ export class TemplatesService {
       createdAt: version.createdAt,
       updatedAt: version.updatedAt,
     };
+  }
+
+  private publicUrlForKey(key: string): string {
+    const publicBaseUrl = this.config.get<string>("R2_PUBLIC_URL");
+    if (!publicBaseUrl) return "";
+    return `${publicBaseUrl.replace(/\/+$/, "")}/${key
+      .split("/")
+      .map(encodeURIComponent)
+      .join("/")}`;
   }
 }

@@ -6,10 +6,12 @@ import {
 import { PrismaService } from "../prisma/prisma.service.js";
 import { StorageService } from "./storage.service.js";
 
-const logger = new Logger(OutputStorageService.name);
 
 @Injectable()
 export class OutputStorageService {
+
+  private readonly logger = new Logger(OutputStorageService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,

@@ -2,18 +2,37 @@
 
 import Image from "next/image"
 import Link from "next/link"
-import { api } from "@/lib/api"
+import { ApiError, api } from "@/lib/api"
 import { useState } from "react"
 import type { AdminSession, AdminTemplate } from "@repo/shared"
 
 interface TemplatesTableProps {
   session: AdminSession | null
   templates: AdminTemplate[]
+  onChanged?: () => void
 }
 
-export function TemplatesTable({ templates }: TemplatesTableProps) {
+export function TemplatesTable({ templates, onChanged }: TemplatesTableProps) {
   const [filter, setFilter] = useState<"ALL" | "PUBLISHED" | "DRAFT" | "ARCHIVED">("ALL")
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const runAction = async (id: string, fn: () => Promise<unknown>) => {
+    setActionLoadingId(id)
+    setError(null)
+    try {
+      await fn()
+      onChanged?.()
+    } catch (e: unknown) {
+      if (e instanceof ApiError) {
+        setError(e.issues.length > 0 ? e.issues.map((i) => i.message).join(" ") : e.message)
+      } else {
+        setError(String(e))
+      }
+    } finally {
+      setActionLoadingId(null)
+    }
+  }
 
   const filteredTemplates = templates.filter((t) => {
     if (filter === "PUBLISHED") return t.status === "PUBLISHED"
@@ -23,37 +42,24 @@ export function TemplatesTable({ templates }: TemplatesTableProps) {
   })
 
   const handlePublish = async (id: string) => {
-    setActionLoadingId(id)
-    try {
-      await api.admin.templates.publish(id)
-    } catch (e) {
-      console.error(e)
-    } finally {
-      setActionLoadingId(null)
-    }
+    await runAction(id, () => api.admin.templates.publish(id))
   }
 
   const handleUnpublish = async (id: string) => {
-    setActionLoadingId(id)
-    try {
-      await api.admin.templates.unpublish(id)
-    } catch (e) {
-      console.error(e)
-    } finally {
-      setActionLoadingId(null)
-    }
+    await runAction(id, () => api.admin.templates.unpublish(id))
   }
 
   const handleDelete = async (id: string, name: string) => {
     if (!confirm(`Are you sure you want to archive "${name}"?`)) return
-    setActionLoadingId(id)
-    try {
-      await api.admin.templates.delete(id)
-    } catch (e) {
-      console.error(e)
-    } finally {
-      setActionLoadingId(null)
-    }
+    await runAction(id, () => api.admin.templates.delete(id))
+  }
+
+  const handleCreateVersion = async (id: string) => {
+    await runAction(id, () => api.admin.templates.createVersion(id))
+  }
+
+  const handlePublishDraft = async (id: string) => {
+    await runAction(id, () => api.admin.templates.publish(id))
   }
 
   return (
@@ -82,6 +88,12 @@ export function TemplatesTable({ templates }: TemplatesTableProps) {
           </Link>
         </div>
       </div>
+
+      {error && (
+        <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-400 mb-4">
+          {error}
+        </div>
+      )}
 
       {/* Filter Tabs */}
       <div className="flex items-center justify-between border-b border-line pb-4">
@@ -230,7 +242,7 @@ export function TemplatesTable({ templates }: TemplatesTableProps) {
                     </td>
 
                     <td className="px-6 py-4 text-right">
-                      <div className="flex items-center justify-end gap-2.5">
+                      <div className="flex items-center justify-end gap-2.5 flex-wrap">
                         {t.status === "DRAFT" ? (
                           <button
                             onClick={() => handlePublish(t.id)}
@@ -248,6 +260,28 @@ export function TemplatesTable({ templates }: TemplatesTableProps) {
                             {isActionLoading ? "…" : "Unpublish"}
                           </button>
                         )}
+
+                        {t.status === "PUBLISHED" && !t.draftVersionId ? (
+                          <button
+                            onClick={() => handleCreateVersion(t.id)}
+                            disabled={isActionLoading}
+                            title="Create a new draft version from this published template"
+                            className="rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-muted hover:border-line-strong hover:text-foreground transition-colors disabled:opacity-50"
+                          >
+                            New version
+                          </button>
+                        ) : null}
+
+                        {t.draftVersionId ? (
+                          <button
+                            onClick={() => handlePublishDraft(t.id)}
+                            disabled={isActionLoading}
+                            title="Publish the draft version"
+                            className="rounded-lg bg-accent/15 border border-accent/40 px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent hover:text-black transition-all disabled:opacity-50"
+                          >
+                            Publish draft
+                          </button>
+                        ) : null}
 
                         <Link
                           href={`/admin/templates/${t.id}`}

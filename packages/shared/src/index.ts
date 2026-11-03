@@ -423,6 +423,7 @@ export interface AdminTemplateVersion {
   sourceVideoUrl?: string | null;
   previewVideoUrl?: string | null;
   posterUrl?: string | null;
+  previewUrl?: string | null;
   aspectRatio: string;
   durationSeconds: number;
   durationSec?: number;
@@ -519,6 +520,7 @@ export interface AdminGeneration {
     storageKey: string;
     mimeType: string;
   } | null;
+  outputUrl?: string | null;
   failureReason?: string | null;
   attemptSubmitting: number;
   attemptPolling: number;

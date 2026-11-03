@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Request,
   UseGuards
 } from "@nestjs/common";
 import { ApiOperation } from "@nestjs/swagger";
@@ -78,5 +79,16 @@ export class TemplatesController {
   @ApiOperation({ summary: "Unpublish template" })
   async unpublish(@Param("id", new ParseUUIDPipe()) id: string) {
     return this.templatesService.unpublishTemplate(id);
+  }
+
+  @Post(":id/versions")
+  @ApiOperation({
+    summary: "Create a new draft version cloned from the published version",
+  })
+  async createVersion(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Request() req: { profile: { authUserId: string } },
+  ) {
+    return this.templatesService.createNewVersion(id, req.profile.authUserId);
   }
 }

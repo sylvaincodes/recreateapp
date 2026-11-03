@@ -1,10 +1,12 @@
 import { Injectable, Logger, UnauthorizedException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 
-const logger = new Logger(FALVerificationService.name);
 
 @Injectable()
 export class FALVerificationService {
+
+  private readonly logger = new Logger(FALVerificationService.name);
+
   constructor(private readonly config: ConfigService) {}
 
   async verify(
@@ -12,13 +14,13 @@ export class FALVerificationService {
     body: Buffer | string,
   ): Promise<boolean> {
     if (!signature) {
-      logger.warn("Missing FAL signature header");
+      this.logger.warn("Missing FAL signature header");
       throw new UnauthorizedException("Missing FAL signature");
     }
 
     const falKey = this.config.get<string>("FAL_KEY");
     if (!falKey) {
-      logger.error("FAL_KEY not configured");
+      this.logger.error("FAL_KEY not configured");
       throw new UnauthorizedException("FAL not configured");
     }
 

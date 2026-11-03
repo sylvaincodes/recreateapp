@@ -1,12 +1,12 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 
-const logger = new Logger(QStashClientService.name);
 
 @Injectable()
 export class QStashClientService {
   private readonly url: string;
   private readonly token: string | undefined;
+  private readonly logger = new Logger(QStashClientService.name);
 
   constructor(private readonly config: ConfigService) {
     this.url = config.get<string>("QSTASH_URL")!;
@@ -15,7 +15,7 @@ export class QStashClientService {
 
   async publish(jobType: string, payload: Record<string, any>) {
     if (!this.url || !this.token) {
-      logger.warn("QStash not configured, skipping publish");
+      this.logger.warn("QStash not configured, skipping publish");
       return;
     }
 

@@ -262,7 +262,11 @@ export const api = {
       publish: (id: string) =>
         apiRequestWithCache<{ ok: boolean }>(`/admin/templates/${id}/publish`, {
           method: "POST",
-          body: JSON.stringify({ versionNumber: 1 }),
+          body: JSON.stringify({}),
+        }),
+      createVersion: (id: string) =>
+        apiRequestWithCache<AdminTemplate>(`/admin/templates/${id}/versions`, {
+          method: "POST",
         }),
       unpublish: (id: string) =>
         apiRequestWithCache<{ ok: boolean }>(`/admin/templates/${id}/unpublish`, {

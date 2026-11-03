@@ -7,10 +7,12 @@ import {
 import { PrismaService } from "../prisma/prisma.service.js";
 import { CreditTransactionType } from "@prisma/client";
 
-const logger = new Logger(CreditsService.name);
 
 @Injectable()
 export class CreditsService {
+
+  private readonly logger = new Logger(CreditsService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async getBalance(userId: string): Promise<{ balance: number }> {

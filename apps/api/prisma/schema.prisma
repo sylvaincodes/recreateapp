@@ -108,6 +108,8 @@ model Asset {
   moderationStatus AssetModerationStatus @default(PENDING)
   createdAt     DateTime @default(now())
   generations   Generation[]
+  posterTemplates TemplateVersion[] @relation("PosterAsset")
+  previewTemplates TemplateVersion[] @relation("PreviewAsset")
 }
 
 // ============================================================================
@@ -195,6 +197,8 @@ model TemplateVersion {
 
   publishedFor      Template?   @relation("PublishedVersion")
   draftFor          Template?   @relation("DraftVersion")
+  posterAsset       Asset?      @relation("PosterAsset", fields: [posterAssetId], references: [id], onDelete: SetNull)
+  previewAsset      Asset?      @relation("PreviewAsset", fields: [previewAssetId], references: [id], onDelete: SetNull)
   generations       Generation[]
 
   @@unique([templateId, versionNumber])

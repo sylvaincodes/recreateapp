@@ -6,10 +6,12 @@ import {
 import { PrismaService } from "../prisma/prisma.service.js";
 import { OutboxEventStatus, Prisma } from "@prisma/client";
 
-const logger = new Logger(OutboxEventService.name);
 
 @Injectable()
 export class OutboxEventService {
+
+  private readonly logger = new Logger(OutboxEventService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async createEvent(

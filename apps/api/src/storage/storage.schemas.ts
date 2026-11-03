@@ -4,6 +4,7 @@ export const uploadKindSchema = z.enum([
   "source_video",
   "preview_video",
   "poster",
+  "output",
 ]);
 
 const allowedContentTypes = [

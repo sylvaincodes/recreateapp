@@ -25,6 +25,8 @@ export default function AdminTemplateDetailPage({
   const [template, setTemplate] = useState(DEFAULT_TEMPLATE)
   const [status, setStatus] = useState<PageStatus>("loading")
   const [retryKey, setRetryKey] = useState(0)
+  const [actionLoadingId, setActionLoadingId] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -87,5 +89,122 @@ export default function AdminTemplateDetailPage({
     )
   }
 
-  return <TemplateForm mode="edit" session={null} template={template} />
+  const isPublished = template.status === "PUBLISHED"
+  const hasDraft = Boolean(template.draftVersionId)
+
+  const handleCreateVersion = async () => {
+    setActionLoadingId(template.id)
+    setError(null)
+    try {
+      await api.admin.templates.createVersion(template.id)
+      setRetryKey((key) => key + 1)
+    } catch (error) {
+      if (error instanceof ApiError) {
+        setError(
+          error.issues.length > 0
+            ? error.issues.map((i) => i.message).join(" ")
+            : error.message,
+        )
+      } else {
+        setError(String(error))
+      }
+    } finally {
+      setActionLoadingId(null)
+    }
+  }
+
+  const handlePublishDraft = async () => {
+    setActionLoadingId(template.id)
+    setError(null)
+    try {
+      await api.admin.templates.publish(template.id)
+      setRetryKey((key) => key + 1)
+    } catch (error) {
+      if (error instanceof ApiError) {
+        setError(
+          error.issues.length > 0
+            ? error.issues.map((i) => i.message).join(" ")
+            : error.message,
+        )
+      } else {
+        setError(String(error))
+      }
+    } finally {
+      setActionLoadingId(null)
+    }
+  }
+
+  const isActionLoading = actionLoadingId === template.id
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <div className="flex items-center gap-2">
+            <a
+              href="/admin/templates"
+              className="font-mono text-xs text-muted transition-colors hover:text-foreground"
+            >
+              ← Templates Catalog
+            </a>
+            <span className="text-faint">/</span>
+            <span className="font-mono text-xs uppercase tracking-[0.2em] text-accent">
+              Creator Studio
+            </span>
+          </div>
+          <h1 className="mt-1 font-display text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+            Edit AI Recreation Template
+          </h1>
+          <p className="mt-2 text-sm text-muted">
+            Define the model, reference media, prompt structure, and client
+            customization inputs.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-3">
+          {isPublished && !hasDraft && (
+            <button
+              onClick={handleCreateVersion}
+              disabled={isActionLoading}
+              className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-black transition-colors hover:bg-accent-dim disabled:opacity-50"
+            >
+              {isActionLoading ? "…" : "Create new version"}
+            </button>
+          )}
+          {hasDraft && (
+            <button
+              onClick={handlePublishDraft}
+              disabled={isActionLoading}
+              className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-black transition-colors hover:bg-accent-dim disabled:opacity-50"
+            >
+              {isActionLoading ? "…" : "Publish draft"}
+            </button>
+          )}
+          <a
+            href="/admin/templates"
+            className="inline-flex items-center gap-2 rounded-full border border-line-strong px-5 py-2.5 text-sm font-semibold text-muted transition-colors hover:text-foreground hover:border-line-strong"
+          >
+            Cancel
+          </a>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-400 mb-4">
+          {error}
+        </div>
+      )}
+
+      {isPublished && !hasDraft && (
+        <div className="rounded-xl border border-line-strong bg-surface-2/40 p-4">
+          <p className="font-mono text-xs text-faint">
+            Published versions are immutable. Create a new version to edit this
+            template, then publish it.
+          </p>
+        </div>
+      )}
+
+      <TemplateForm mode="edit" session={null} template={template} />
+    </div>
+  )
 }

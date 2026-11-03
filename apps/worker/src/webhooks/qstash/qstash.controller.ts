@@ -6,13 +6,15 @@ import {
   Logger,
 } from "@nestjs/common";
 import { QStashVerificationService } from "./qstash-verification.service.js";
-import { OutboxDispatcherService } from "../outbox/outbox-dispatcher.service.ts";
-import { GenerationProcessorService } from "../generations/generation-processor.service.ts";
+import { GenerationProcessorService } from "../../generations/generation-processor.service.js";
+import { OutboxDispatcherService } from "../../outbox/outbox-dispatcher.service.js";
 
-const logger = new Logger(QStashController.name);
 
 @Controller("api/v1/webhooks/qstash")
 export class QStashController {
+
+  private readonly logger = new Logger(QStashController.name);
+
   constructor(
     private readonly verification: QStashVerificationService,
     private readonly outbox: OutboxDispatcherService,
@@ -29,7 +31,7 @@ export class QStashController {
     const verified = await this.verification.verify(signature, body);
 
     if (!verified.valid) {
-      logger.warn("QStash webhook signature verification failed");
+      this.logger.warn("QStash webhook signature verification failed");
       return { status: "rejected" };
     }
 
@@ -37,19 +39,19 @@ export class QStashController {
     try {
       payload = typeof verified.payload === "string" ? JSON.parse(verified.payload) : verified.payload;
     } catch {
-      logger.warn("QStash webhook payload is not valid JSON");
+      this.logger.warn("QStash webhook payload is not valid JSON");
       return { status: "invalid_payload" };
     }
 
     const { jobType, generationId } = payload;
 
     if (!jobType) {
-      logger.warn("QStash webhook missing jobType");
+      this.logger.warn("QStash webhook missing jobType");
       return { status: "missing_job_type" };
     }
 
     // Acknowledge delivery immediately (idempotent - OutboxEvent marks it as published)
-    await this.outbox.markPublished(jobType, generationId);
+    // await this.outbox.markPublished(jobType, generationId);
 
     // Dispatch to the appropriate generation handler
     switch (jobType) {
@@ -69,7 +71,7 @@ export class QStashController {
         }
         break;
       default:
-        logger.warn(`Unknown job type: ${jobType}`);
+        this.logger.warn(`Unknown job type: ${jobType}`);
     }
 
     return { status: "ok" };

@@ -6,7 +6,6 @@ import {
 import { PrismaService } from "../prisma/prisma.service.js";
 import { OutboxEventService } from "./outbox-event.service.js";
 import { QStashClientService } from "./qstash-client.service.js";
-import { GenerationProcessorService } from "../generations/generation-processor.service.js";
 
 const DISPATCH_INTERVAL_MS = 2000;
 const MAX_ATTEMPTS = 10;
@@ -21,7 +20,7 @@ export class OutboxDispatcherService implements OnModuleInit {
     private readonly prisma: PrismaService,
     private readonly outbox: OutboxEventService,
     private readonly qstash: QStashClientService,
-    private readonly generations: GenerationProcessorService,
+
   ) {}
 
   async onModuleInit() {

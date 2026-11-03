@@ -14,8 +14,6 @@ import {
   Prisma,
 } from "@prisma/client";
 
-const logger = new Logger(GenerationProcessorService.name);
-
 const MAX_SUBMIT_ATTEMPTS = 5;
 const MAX_POLL_ATTEMPTS = 120;
 const MAX_FINALIZE_ATTEMPTS = 5;
@@ -23,6 +21,9 @@ const POLL_INTERVAL_MS = 3000;
 
 @Injectable()
 export class GenerationProcessorService {
+
+  private readonly logger = new Logger(GenerationProcessorService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly credits: CreditsService,
@@ -47,7 +48,7 @@ export class GenerationProcessorService {
       generation.status !== GenerationStatus.QUEUED &&
       generation.status !== GenerationStatus.SUBMITTING
     ) {
-      logger.warn(
+      this.logger.warn(
         `Generation ${generationId} is not in SUBMITTING state: ${generation.status}`,
       );
       return;
@@ -101,7 +102,7 @@ export class GenerationProcessorService {
         POLL_INTERVAL_MS,
       );
     } catch (error) {
-      logger.error(
+      this.logger.error(
         `Generation ${generationId} submit failed: ${(error as Error).message}`,
       );
       await this.outbox.createEvent(
@@ -126,7 +127,7 @@ export class GenerationProcessorService {
       generation.status !== GenerationStatus.PROCESSING &&
       generation.status !== GenerationStatus.AMBIGUOUS_SUBMISSION
     ) {
-      logger.warn(
+      this.logger.warn(
         `Generation ${generationId} is not in POLLING state: ${generation.status}`,
       );
       return;
@@ -195,7 +196,7 @@ export class GenerationProcessorService {
         data: { attemptPolling: generation.attemptPolling + 1 },
       });
     } catch (error) {
-      logger.error(
+      this.logger.error(
         `Generation ${generationId} poll failed: ${(error as Error).message}`,
       );
       await this.outbox.createEvent(
@@ -218,7 +219,7 @@ export class GenerationProcessorService {
     }
 
     if (generation.status !== GenerationStatus.FINALIZING) {
-      logger.warn(
+      this.logger.warn(
         `Generation ${generationId} is not in FINALIZING state: ${generation.status}`,
       );
       return;
@@ -278,9 +279,9 @@ export class GenerationProcessorService {
         });
       });
 
-      logger.log(`Generation ${generationId} completed successfully`);
+      this.logger.log(`Generation ${generationId} completed successfully`);
     } catch (error) {
-      logger.error(
+      this.logger.error(
         `Generation ${generationId} finalize failed: ${(error as Error).message}`,
       );
       await this.outbox.createEvent(
@@ -303,15 +304,15 @@ export class GenerationProcessorService {
     });
 
     if (!generation) {
-      logger.warn(`No generation found for FAL request ID: ${requestId}`);
+      this.logger.warn(`No generation found for FAL request ID: ${requestId}`);
       return;
     }
-
+    const generationId = generation.id;
     if (
       generation.status === GenerationStatus.COMPLETED ||
       generation.status === GenerationStatus.FAILED
     ) {
-      logger.warn(
+      this.logger.warn(
         `Generation ${generationId} already terminal: ${generation.status}`,
       );
       return;
@@ -345,7 +346,7 @@ export class GenerationProcessorService {
         error?.message ?? "FAL job failed",
       );
     } else {
-      logger.log(`Generation ${generationId} FAL status: ${status}`);
+      this.logger.log(`Generation ${generationId} FAL status: ${status}`);
     }
   }
 
@@ -396,7 +397,7 @@ export class GenerationProcessorService {
       }
     });
 
-    logger.warn(`Generation ${generationId} failed: ${reason}`);
+    this.logger.warn(`Generation ${generationId} failed: ${reason}`);
   }
 }
 

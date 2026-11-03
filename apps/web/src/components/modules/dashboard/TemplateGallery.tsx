@@ -6,6 +6,7 @@ import { Clock3, Film, Search, Sparkles } from "lucide-react"
 import { EmptyState } from "./EmptyState"
 import { TemplateStatusBadge } from "./StatusBadge"
 import { GenerationForm } from "./GenerationForm"
+import { Modal } from "./Modal"
 
 function templateName(template: AdminTemplate) {
   return template.activeVersion?.name || template.slug
@@ -17,15 +18,37 @@ function templateCategory(template: AdminTemplate) {
 
 function templatePoster(template: AdminTemplate) {
   return (
+    template.activeVersion?.posterUrl ||
     template.activeVersion?.settingsJson?.posterUrl ||
     "/Edit_image_removing_phone_8a471e64.jpg"
   )
 }
 
-export function TemplateGallery({ templates }: { templates: AdminTemplate[] }) {
+function templatePreviewUrl(template: AdminTemplate) {
+  return template.activeVersion?.previewUrl
+}
+
+function TemplateSkeleton() {
+  return (
+    <article className="flex flex-col overflow-hidden rounded-2xl border border-line bg-surface-2/30 animate-pulse">
+      <div className="relative h-[420px] w-full bg-surface-2 overflow-hidden">
+        <div className="absolute inset-0 w-full h-full bg-gradient-to-r from-surface-2/40 via-surface-2/20 to-surface-2/40 animate-[shimmer_2s_infinite]" />
+      </div>
+      <div className="flex flex-1 flex-col p-5">
+        <div className="h-4 w-3/4 rounded-full bg-surface-2 mb-3" />
+        <div className="h-3 w-1/2 rounded-full bg-surface-2 mb-2" />
+        <div className="h-3 w-1/3 rounded-full bg-surface-2" />
+      </div>
+    </article>
+  )
+}
+
+export function TemplateGallery({ templates, loading }: { templates: AdminTemplate[]; loading?: boolean }) {
   const [query, setQuery] = useState("")
   const [category, setCategory] = useState("All")
-  const [generatingTemplateId, setGeneratingTemplateId] = useState<string | null>(null)
+  const [hoveredTemplateId, setHoveredTemplateId] = useState<string | null>(null)
+  const [generatingTemplate, setGeneratingTemplate] = useState<AdminTemplate | null>(null)
+  const [modalOpen, setModalOpen] = useState(false)
 
   const categories = useMemo(() => {
     const values = new Set(
@@ -56,7 +79,38 @@ export function TemplateGallery({ templates }: { templates: AdminTemplate[] }) {
     })
   }, [category, query, templates])
 
-  const generatingTemplate = filtered.find((t) => t.id === generatingTemplateId)
+  const handleMouseEnter = (templateId: string) => {
+    setHoveredTemplateId(templateId)
+  }
+
+  const handleMouseLeave = () => {
+    setHoveredTemplateId(null)
+  }
+
+  const handleGenerateClick = (template: AdminTemplate) => {
+    setGeneratingTemplate(template)
+    setModalOpen(true)
+  }
+
+  if (loading) {
+    return (
+      <div className="space-y-8">
+        <div>
+          <span className="font-mono text-xs uppercase tracking-[0.24em] text-accent">
+            Template Library
+          </span>
+          <h1 className="mt-1 font-display text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+            Find your next scene
+          </h1>
+        </div>
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
+          {[1, 2, 3, 4, 5, 6].map((i) => (
+            <TemplateSkeleton key={i} />
+          ))}
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-8">
@@ -114,22 +168,44 @@ export function TemplateGallery({ templates }: { templates: AdminTemplate[] }) {
         />
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
             {filtered.map((template) => {
               const version = template.activeVersion
-              const isGenerating = generatingTemplateId === template.id
+              const previewUrl = templatePreviewUrl(template)
+              const isHovered = hoveredTemplateId === template.id
 
               return (
                 <article
                   key={template.id}
-                  className="group flex flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-all duration-300 hover:-translate-y-0.5 hover:border-accent/40"
+                  className="flex flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-all duration-300 hover:-translate-y-0.5 hover:border-accent/40"
+                  onMouseEnter={() => handleMouseEnter(template.id)}
+                  onMouseLeave={handleMouseLeave}
                 >
-                  <div
-                    className="relative aspect-[16/10] w-full bg-surface-2 bg-cover bg-center"
-                    style={{
-                      backgroundImage: `url(${templatePoster(template)})`,
-                    }}
-                  >
+                  <div className="relative h-[420px] w-full bg-surface-2 overflow-hidden shrink-0">
+                    {previewUrl && isHovered ? (
+                      <video
+                        className="absolute inset-0 w-full h-full object-cover"
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        poster={templatePoster(template)}
+                        onLoadedMetadata={(e) => {
+                          const video = e.target as HTMLVideoElement
+                          video.play().catch(() => {})
+                        }}
+                      >
+                        <source src={previewUrl} type="video/mp4" />
+                        Your browser does not support the video tag.
+                      </video>
+                    ) : (
+                      <div
+                        className="absolute inset-0 w-full h-full bg-cover bg-center"
+                        style={{
+                          backgroundImage: `url(${templatePoster(template)})`,
+                        }}
+                      />
+                    )}
                     <div className="absolute inset-0 bg-gradient-to-t from-base/80 via-transparent to-transparent" />
                     <div className="absolute left-3 top-3">
                       <TemplateStatusBadge status={template.status} />
@@ -145,9 +221,9 @@ export function TemplateGallery({ templates }: { templates: AdminTemplate[] }) {
                     </div>
                   </div>
 
-                  <div className="flex flex-1 flex-col p-5">
-                    <div className="flex items-start justify-between gap-3">
-                      <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
+                  <div className="flex flex-col p-4">
+                    <div className="flex items-start justify-between gap-3 mb-2">
+                      <h2 className="font-display text-lg font-semibold tracking-tight text-foreground line-clamp-1">
                         {templateName(template)}
                       </h2>
                       <span className="shrink-0 rounded-full border border-accent/20 bg-accent/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-accent">
@@ -155,60 +231,29 @@ export function TemplateGallery({ templates }: { templates: AdminTemplate[] }) {
                       </span>
                     </div>
 
-                    <p className="mt-2 line-clamp-2 flex-1 text-sm leading-relaxed text-muted">
-                      {version?.description ||
-                        "A cinematic AI template ready to recreate."}
-                    </p>
-
-                    <div className="mt-4 flex items-center justify-between border-t border-line pt-4">
-                      <span className="font-mono text-[10px] uppercase tracking-wider text-faint">
-                        {version?.aspectRatio || "9:16"}
-                      </span>
-                      <span className="inline-flex items-center gap-1.5 text-xs text-faint">
-                        <Sparkles className="h-3.5 w-3.5" />
-                        Generator ready
-                      </span>
-                    </div>
-
                     <button
-                      onClick={() =>
-                        isGenerating
-                          ? setGeneratingTemplateId(null)
-                          : setGeneratingTemplateId(template.id)
-                      }
-                      className={`mt-4 w-full rounded-full border px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider transition-colors ${
-                        isGenerating
-                          ? "border-accent/20 bg-accent/10 text-accent"
-                          : "border-line-strong text-foreground hover:border-accent/60 hover:bg-accent/10"
-                      }`}
+                      onClick={() => handleGenerateClick(template)}
+                      className="w-full rounded-full border px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider transition-colors border-line-strong text-foreground hover:border-accent/60 hover:bg-accent/10"
                     >
-                      {isGenerating ? "Configure" : "Generate"}
+                      Generate
                     </button>
                   </div>
-
-                  {isGenerating && generatingTemplate && (
-                    <div className="p-4 border-t border-line bg-surface-2/50">
-                      <GenerationForm
-                        template={generatingTemplate}
-                        onClose={() => setGeneratingTemplateId(null)}
-                      />
-                    </div>
-                  )}
                 </article>
               )
             })}
           </div>
-
-          {generatingTemplate && generatingTemplateId && !filtered.some((t) => t.id === generatingTemplateId) && (
-            <div className="rounded-xl border border-line bg-surface p-6">
-              <GenerationForm
-                template={generatingTemplate}
-                onClose={() => setGeneratingTemplateId(null)}
-              />
-            </div>
-          )}
         </>
       )}
+
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={generatingTemplate?.activeVersion?.name || "Generate Video"}
+      >
+        {generatingTemplate && (
+          <GenerationForm template={generatingTemplate} onClose={() => setModalOpen(false)} />
+        )}
+      </Modal>
     </div>
   )
 }

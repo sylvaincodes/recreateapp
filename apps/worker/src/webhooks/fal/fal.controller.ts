@@ -6,12 +6,14 @@ import {
   Logger,
 } from "@nestjs/common";
 import { FALVerificationService } from "./fal-verification.service.js";
-import { GenerationProcessorService } from "../generations/generation-processor.service.ts";
+import { GenerationProcessorService } from "../../generations/generation-processor.service.js";
 
-const logger = new Logger(FALController.name);
 
 @Controller("api/v1/webhooks/fal")
 export class FALController {
+
+  private readonly logger = new Logger(FALController.name);
+
   constructor(
     private readonly verification: FALVerificationService,
     private readonly generations: GenerationProcessorService,
@@ -27,7 +29,7 @@ export class FALController {
     const valid = await this.verification.verify(signature, body);
 
     if (!valid) {
-      logger.warn("FAL webhook signature verification failed");
+      this.logger.warn("FAL webhook signature verification failed");
       return { status: "rejected" };
     }
 
@@ -35,14 +37,14 @@ export class FALController {
     try {
       payload = typeof body === "string" ? JSON.parse(body) : body;
     } catch {
-      logger.warn("FAL webhook payload is not valid JSON");
+      this.logger.warn("FAL webhook payload is not valid JSON");
       return { status: "invalid_payload" };
     }
 
     const { request_id, status, output, error } = payload;
 
     if (!request_id) {
-      logger.warn("FAL webhook missing request_id");
+      this.logger.warn("FAL webhook missing request_id");
       return { status: "missing_request_id" };
     }
 

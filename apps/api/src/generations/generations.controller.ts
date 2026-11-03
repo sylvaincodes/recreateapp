@@ -27,14 +27,14 @@ export class GenerationsController {
   @Post()
   @ApiOperation({ summary: "Create a video generation (async)" })
   async create(
-    @Request() req: { profile: { authUserId: string } },
+    @Request() req: { profile: { id: string; authUserId: string } },
     @Body(
       new ZodValidationPipe(generateVideoRequestSchema),
     )
     dto: GenerateVideoRequestInput,
   ) {
     const generation = await this.generations.createGeneration({
-      userId: req.profile.authUserId,
+      userId: req.profile.id,
       templateId: dto.templateId,
       inputValues: dto.inputValues,
       idempotencyKey: dto.idempotencyKey,
@@ -51,7 +51,7 @@ export class GenerationsController {
     @Query("limit") limit?: string,
     @Query("cursor") cursor?: string,
   ) {
-    return this.generations.getUserGenerations(req.profile.authUserId, {
+    return this.generations.getUserGenerations(req.profile.id, {
       status,
       limit: limit ? parseInt(limit, 10) : 20,
       cursor,
@@ -64,7 +64,7 @@ export class GenerationsController {
     @Request() req: { profile: { authUserId: string } },
     @Param("id", new ParseUUIDPipe()) id: string,
   ) {
-    return this.generations.getGeneration(id, req.profile.authUserId);
+    return this.generations.getGeneration(id, req.profile.id);
   }
 }
 

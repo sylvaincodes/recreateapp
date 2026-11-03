@@ -74,5 +74,11 @@ export default function AdminTemplatesPage() {
     )
   }
 
-  return <TemplatesTable session={null} templates={templates} />
+  return (
+    <TemplatesTable
+      session={null}
+      templates={templates}
+      onChanged={() => setRetryKey((key) => key + 1)}
+    />
+  )
 }

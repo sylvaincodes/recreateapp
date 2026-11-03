@@ -5,8 +5,6 @@ import {
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 
-const logger = new Logger(QStashVerificationService.name);
-
 export interface QStashVerificationResult {
   valid: boolean;
   payload?: string;
@@ -14,6 +12,8 @@ export interface QStashVerificationResult {
 
 @Injectable()
 export class QStashVerificationService {
+
+  private logger = new Logger(QStashVerificationService.name);
   constructor(private readonly config: ConfigService) {}
 
   async verify(
@@ -21,7 +21,7 @@ export class QStashVerificationService {
     body: Buffer | string,
   ): Promise<QStashVerificationResult> {
     if (!signature) {
-      logger.warn("Missing QStash signature header");
+      this.logger.warn("Missing QStash signature header");
       throw new UnauthorizedException("Missing QStash signature");
     }
 
@@ -33,7 +33,7 @@ export class QStashVerificationService {
     );
 
     if (!currentSigningKey && !nextSigningKey) {
-      logger.error("No QStash signing keys configured");
+      this.logger.error("No QStash signing keys configured");
       throw new UnauthorizedException("QStash not configured");
     }
 
@@ -47,7 +47,7 @@ export class QStashVerificationService {
         return { valid: true, payload: bodyStr };
       }
     } catch (error) {
-      logger.warn(`QStash signature verification failed: ${(error as Error).message}`);
+      this.logger.warn(`QStash signature verification failed: ${(error as Error).message}`);
     }
 
     throw new UnauthorizedException("Invalid QStash signature");

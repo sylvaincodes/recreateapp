@@ -1,27 +1,26 @@
+import { fal } from "@fal-ai/client";
 import {
-  Injectable,
-  NotFoundException,
   BadRequestException,
   ForbiddenException,
+  Injectable,
   Logger,
+  NotFoundException,
 } from "@nestjs/common";
-import { PrismaService } from "../prisma/prisma.service.js";
-import { CreditsService } from "../credits/credits.service.js";
-import { StorageService } from "../storage/storage.service.js";
-import { AuditLogsService } from "../audit-logs/audit-logs.service.js";
-import { ModelsService } from "../models/models.service.js";
+import { GenerationStatus, Prisma, TemplateMapsTo } from "@prisma/client";
 import {
   compilePrompt,
+  resolveCreditCost,
   validateTemplateBindings,
   type ModelCapabilities,
-  calculateCreditCost,
-  selectModelPrice,
 } from "@repo/shared";
-import { GenerationStatus, Prisma } from "@prisma/client";
-import { fal } from "@fal-ai/client";
+import { AuditLogsService } from "../audit-logs/audit-logs.service.js";
+import { CreditsService } from "../credits/credits.service.js";
+import { ModelsService } from "../models/models.service.js";
+import { PrismaService } from "../prisma/prisma.service.js";
+import { StorageService } from "../storage/storage.service.js";
 
 const FAL_POLL_INTERVAL_MS = 3000;
-const FAL_MAX_POLL_ATTEMPTS = 120; // ~6 minutes
+const FAL_MAX_POLL_ATTEMPTS = 200; // ~6 minutes
 
 @Injectable()
 export class GenerationsService {
@@ -35,7 +34,19 @@ export class GenerationsService {
     private readonly auditLogs: AuditLogsService,
     private readonly models: ModelsService,
   ) {
+    fal.config({ credentials: process.env.FAL_KEY });
     void this.recoverStuckGenerations();
+  }
+
+
+    private ensureFalConfigured(): boolean {
+    const key = process.env.FAL_KEY;
+    if (!key) {
+      this.logger.error("FAL_KEY is not set in this process");
+      return false;
+    }
+    fal.config({ credentials: key });
+    return true;
   }
 
   async createGeneration({
@@ -65,7 +76,10 @@ export class GenerationsService {
       where: { id: templateId },
       include: {
         publishedVersion: {
-          include: { inputs: true },
+          include: {
+            inputs: true,
+            model: { include: { prices: true } },
+          },
         },
       },
     });
@@ -110,28 +124,36 @@ export class GenerationsService {
       });
     }
 
-    // Calculate credit cost
-    const latestPrice = selectModelPrice({
-      prices: (model.prices as any[]) ?? [],
+    // Calculate credit cost via the centralized resolver
+    const costResult = resolveCreditCost({
+      accessLevel: version.accessLevel,
+      prices: Array.isArray((version.model as any)?.prices)
+        ? (version.model as any).prices
+        : [],
       now: new Date(),
       resolution: version.resolution,
       audio: false,
-    });
-
-    const pricePerMicros = latestPrice?.pricePerMicros ?? 0;
-    const creditCost = calculateCreditCost({
-      pricePerMicros,
       durationSeconds: version.durationSec,
-      creditCostOverride: version.creditCostOverride ?? 0,
+      creditCostOverride: version.creditCostOverride,
     });
 
-    // Reserve credits atomically
-    await this.credits.reserveCredits({
-      userId,
-      amount: creditCost,
-      reason: `Generation reservation for template ${template.slug}`,
-      referenceType: "Generation",
-    });
+    if (costResult.source === "missing_price") {
+      throw new BadRequestException(
+        `Pricing is not configured for model "${model.displayName}". Add a model price before generating, or contact an administrator.`,
+      );
+    }
+
+    const creditCost = costResult.credits;
+
+    // Reserve credits atomically (skip for zero-cost generations)
+    if (creditCost > 0) {
+      await this.credits.reserveCredits({
+        userId,
+        amount: creditCost,
+        reason: `Generation reservation for template ${template.slug}`,
+        referenceType: "Generation",
+      });
+    }
 
     // Create generation record
     const generation = await this.prisma.generation.create({
@@ -182,9 +204,8 @@ export class GenerationsService {
             name: true,
             modelId: true,
             durationSec: true,
-            creditCost: true,
             creditTier: true,
-            creditCostOverride: true,
+            creditCostOverride: true
           },
         },
       },
@@ -196,6 +217,16 @@ export class GenerationsService {
 
     if (userId && generation.userId !== userId) {
       throw new ForbiddenException("Not authorized to view this generation");
+    }
+
+    if (generation.outputAsset) {
+      try {
+        (generation as any).outputUrl = this.storage.publicUrlForKey(
+          generation.outputAsset.storageKey,
+        );
+      } catch {
+        // R2 not configured: omit output URL rather than breaking the response
+      }
     }
 
     return generation;
@@ -223,7 +254,6 @@ export class GenerationsService {
             name: true,
             modelId: true,
             durationSec: true,
-            creditCost: true,
           },
         },
       },
@@ -256,7 +286,18 @@ export class GenerationsService {
     });
   }
 
+
   private async processGeneration(generationId: string) {
+    this.logger.warn("Entering th processing geneartion")
+          if (!this.ensureFalConfigured()) {
+            this.logger.error("Entering th processing geneartion FAL KEY ISSUE")
+        await this.failGeneration(
+          generationId,
+          "FAL_KEY is not configured on the server",
+        );
+        return;
+      }
+
     if (this.processing.has(generationId)) {
       return;
     }
@@ -265,9 +306,17 @@ export class GenerationsService {
     try {
       const generation = await this.prisma.generation.findUnique({
         where: { id: generationId },
-        include: {
-          template: { include: { publishedVersion: { include: { inputs: true } } } },
-          templateVersion: { include: { inputs: true } },
+                include: {
+          templateVersion: {
+            include: { inputs: { orderBy: { sortOrder: "asc" } } },
+          },
+          template: {
+            include: {
+              publishedVersion: {
+                include: { inputs: { orderBy: { sortOrder: "asc" } } },
+              },
+            },
+          },
           model: true,
         },
       });
@@ -281,19 +330,27 @@ export class GenerationsService {
         return;
       }
 
-      const version = generation.template?.publishedVersion ?? generation.templateVersion;
+      // Use the version the user was charged for, not whatever is published now
+      const version =
+        generation.templateVersion ?? generation.template?.publishedVersion;
       if (!version) {
-        await this.failGeneration(generationId, "No published template version found");
+        await this.failGeneration(generationId, "No template version found");
         return;
       }
 
-      // Mark as processing
+      const model = generation.model;
+      const capabilities = model?.capabilities as ModelCapabilities | null | undefined;
+      if (!model || !capabilities) {
+        await this.failGeneration(generationId, "Model or model capabilities not configured");
+        return;
+      }
+      const endpointId = model.modelId as any;
+
       await this.prisma.generation.update({
         where: { id: generationId },
         data: { status: GenerationStatus.PROCESSING },
       });
 
-      // Compile prompt
       const inputs = (version.inputs ?? []).map((input: any) => ({
         key: input.key,
         type: input.type,
@@ -301,10 +358,16 @@ export class GenerationsService {
         slot: input.slot,
       }));
 
-      const capabilities = generation.model?.capabilities as ModelCapabilities;
+      // Narrow the Prisma JSON once and use it everywhere
+      const rawValues = generation.inputValuesJson;
+      const values: Record<string, unknown> =
+        rawValues && typeof rawValues === "object" && !Array.isArray(rawValues)
+          ? (rawValues as Record<string, unknown>)
+          : {};
+
       const compiled = compilePrompt({
         template: version.promptTemplate,
-        values: generation.inputValuesJson ?? {},
+        values,
         inputs,
         capabilities: {
           maxReferenceImages: capabilities.maxReferenceImages,
@@ -313,142 +376,150 @@ export class GenerationsService {
       });
 
       if (compiled.issues.some((i) => i.code === "missing_value")) {
-        await this.failGeneration(generationId, `Missing input values: ${compiled.issues.map((i) => i.message).join(", ")}`);
+        await this.failGeneration(
+          generationId,
+          `Missing input values: ${compiled.issues.map((i) => i.message).join(", ")}`,
+        );
         return;
       }
 
-      // Build FAL input
+      // ---- Build FAL input ----
       const falInput: Record<string, any> = {};
 
-      // Prompt field
       if (capabilities.promptField) {
         falInput[capabilities.promptField] = compiled.prompt;
       }
-
-      // Negative prompt
       if (capabilities.negativePromptField && version.negativePrompt) {
         falInput[capabilities.negativePromptField] = version.negativePrompt;
       }
-
-      // Aspect ratio
       if (capabilities.aspectRatioField && version.aspectRatio) {
         falInput[capabilities.aspectRatioField] = version.aspectRatio;
       }
-
-      // Duration
       if (capabilities.durationField) {
-        const duration =
+        falInput[capabilities.durationField] =
           capabilities.durationValueType === "string"
             ? `${version.durationSec}`
             : version.durationSec;
-        falInput[capabilities.durationField] = duration;
       }
-
-      // Resolution
       if (capabilities.resolutionField && version.resolution) {
         falInput[capabilities.resolutionField] = version.resolution;
       }
 
-      // Reference images
+      // Reference images (the user's photos)
       const referenceInputs = inputs.filter(
         (input) =>
-          input.mapsTo === TemplateMapsTo.REFERENCE_IMAGE ||
-          input.type === "IMAGE",
+          input.mapsTo === TemplateMapsTo.REFERENCE_IMAGE || input.type === "IMAGE",
       );
 
       if (referenceInputs.length > 0 && capabilities.referenceImagesField) {
         const imageUrls: string[] = [];
         for (const input of referenceInputs) {
-          const value = generation.inputValuesJson?.[input.key];
-          if (value) {
-            imageUrls.push(Array.isArray(value) ? value : [value]);
-          }
-        }
-        const flattened = imageUrls.flat();
-
-        if (capabilities.referenceImagesIsArray) {
-          falInput[capabilities.referenceImagesField] = flattened;
-        } else {
-          falInput[capabilities.referenceImagesField] = flattened[0] ?? null;
-        }
-      }
-
-      // Source video
-      if (capabilities.sourceVideoField) {
-        const sourceInput = inputs.find(
-          (input) => input.mapsTo === TemplateMapsTo.START_FRAME || input.mapsTo === TemplateMapsTo.END_FRAME,
-        );
-        if (sourceInput) {
-          const value = generation.inputValuesJson?.[sourceInput.key];
-          if (value) {
-            const videos = Array.isArray(value) ? value : [value];
-            if (capabilities.sourceVideoIsArray) {
-              falInput[capabilities.sourceVideoField] = videos;
-            } else {
-              falInput[capabilities.sourceVideoField] = videos[0] ?? null;
+          const value = values[input.key];
+          if (typeof value === "string" && value.length > 0) {
+            imageUrls.push(value);
+          } else if (Array.isArray(value)) {
+            for (const item of value) {
+              if (typeof item === "string" && item.length > 0) imageUrls.push(item);
             }
           }
         }
+        falInput[capabilities.referenceImagesField] =
+          capabilities.referenceImagesIsArray ? imageUrls : imageUrls[0] ?? null;
       }
 
-      // Extra params
+      // Source video: a user-supplied one if the template defines it,
+      // otherwise the template's own reference video
+      if (capabilities.sourceVideoField) {
+        const videos: string[] = [];
+
+        const sourceInput = inputs.find(
+          (input) =>
+            input.mapsTo === TemplateMapsTo.START_FRAME ||
+            input.mapsTo === TemplateMapsTo.END_FRAME,
+        );
+        if (sourceInput) {
+          const value = values[sourceInput.key];
+          if (typeof value === "string" && value.length > 0) {
+            videos.push(value);
+          } else if (Array.isArray(value)) {
+            for (const item of value) {
+              if (typeof item === "string" && item.length > 0) videos.push(item);
+            }
+          }
+        }
+
+        this.logger.log(
+  `version keys: ${Object.keys(version).join(", ")} | template keys: ${Object.keys(generation.template ?? {}).join(", ")}`,
+);
+
+                        if (videos.length === 0) {
+          const referenceUrl = await this.resolveReferenceVideoUrl(version);
+          if (referenceUrl) videos.push(referenceUrl);
+        }
+
+        if (videos.length === 0) {
+          await this.failGeneration(generationId, "Template has no source video configured");
+          return;
+        }
+
+        falInput[capabilities.sourceVideoField] =
+          capabilities.sourceVideoIsArray ? videos : videos[0];
+      }
+
       if (capabilities.extraParams) {
         Object.assign(falInput, capabilities.extraParams);
       }
 
-      // Submit to FAL
-      fal.config({ credentials: process.env.FAL_KEY });
-
+      // ---- Submit to FAL ----
       let requestId: string;
       try {
-        const submission = await fal.submit(generation.model.modelId, falInput);
-        requestId = (submission as any).request_id ?? (submission as any).id ?? (submission as any).requestId;
+        const submission = await fal.queue.submit(endpointId, { input: falInput });
+        requestId = submission.request_id;
         if (!requestId) {
           throw new Error("FAL submission did not return a request ID");
         }
       } catch (error) {
         await this.failGeneration(
           generationId,
-          `FAL submission failed: ${(error as Error).message}`,
+          `FAL submission failed: ${this.describeFalError(error)}`,
         );
         return;
       }
 
-      // Store provider request ID
       await this.prisma.generation.update({
         where: { id: generationId },
         data: { providerRequestId: requestId },
       });
 
-      // Poll for result
+      // ---- Poll, then fetch the actual output ----
       let result: any = null;
       for (let attempt = 0; attempt < FAL_MAX_POLL_ATTEMPTS; attempt++) {
-        await new Promise((resolve) =>
-          setTimeout(resolve, FAL_POLL_INTERVAL_MS),
-        );
+        await new Promise((resolve) => setTimeout(resolve, FAL_POLL_INTERVAL_MS));
 
+        let state: string | undefined;
         try {
-          const status = await fal.status(requestId);
-          const statusData = status as any;
-
-          if (statusData.status === "COMPLETED" || statusData.status === "completed") {
-            result = statusData.output ?? statusData.result ?? statusData;
-            break;
-          }
-
-          if (statusData.status === "FAILED" || statusData.status === "failed") {
-            await this.failGeneration(
-              generationId,
-              `FAL job failed: ${statusData.error ?? "Unknown error"}`,
-            );
-            return;
-        }
-
-          // Still processing, continue polling
+          const status = await fal.queue.status(endpointId, { requestId });
+          state = (status as any).status;
         } catch (error) {
           this.logger.warn(
-            `FAL status poll failed for ${requestId}: ${(error as Error).message}`,
+            `FAL status poll failed for ${requestId}: ${this.describeFalError(error)}`,
           );
+          continue;
+        }
+
+        if (state === "COMPLETED") {
+          try {
+            const res = await fal.queue.result(endpointId, { requestId });
+            result = res.data;
+          } catch (error) {
+            // A failed job surfaces here, not as a FAILED status
+            await this.failGeneration(
+              generationId,
+              `FAL job failed: ${this.describeFalError(error)}`,
+            );
+            return;
+          }
+          break;
         }
       }
 
@@ -457,6 +528,7 @@ export class GenerationsService {
         return;
       }
 
+      // (keep everything from "// Extract video URL from FAL result" onward)
       // Extract video URL from FAL result
       const videoUrl = this.extractVideoUrl(result);
       if (!videoUrl) {
@@ -635,6 +707,35 @@ export class GenerationsService {
       }
     } catch (error) {
       this.logger.error(`Stuck generation recovery failed: ${(error as Error).message}`);
+    }
+  }
+
+    private describeFalError(error: unknown): string {
+    const message = (error as Error)?.message ?? "Unknown error";
+    const body = (error as any)?.body;
+    if (!body) return message;
+    try {
+      return `${message} ${JSON.stringify(body).slice(0, 500)}`;
+    } catch {
+      return message;
+    }
+  }
+
+  // Replace the two field names with the real ones from TemplateVersion in schema.prisma
+      private async resolveReferenceVideoUrl(version: {
+    previewAssetId?: string | null;
+  }): Promise<string | null> {
+    if (!version.previewAssetId) return null;
+
+    const asset = await this.prisma.asset.findUnique({
+      where: { id: version.previewAssetId },
+    });
+    if (!asset) return null;
+
+    try {
+      return this.storage.publicUrlForKey(asset.storageKey);
+    } catch {
+      return null; // R2 public base URL not configured
     }
   }
 }

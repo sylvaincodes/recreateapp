@@ -1,16 +1,16 @@
 "use client"
 
-import { useEffect, useState } from "react"
-import type {
-  AdminTemplate,
-  AdminTemplateVersion,
-  AdminGeneration,
-  TemplateMapsToKind,
-  TemplateInputType,
-} from "@repo/shared"
-import { api } from "@/lib/api"
 import { Button } from "@/components/ui/button"
-import { Loader2, Play, RefreshCw, Video } from "lucide-react"
+import { api } from "@/lib/api"
+import type {
+  AdminGeneration,
+  AdminTemplate,
+  TemplateInputType,
+  TemplateMapsToKind
+} from "@repo/shared"
+import { Image as ImageIcon, Loader2, Play, RefreshCw, Text as TextIcon, Video } from "lucide-react"
+import { useEffect, useState } from "react"
+import { ImageUpload } from "./ImageUpload"
 
 type TemplateInputField = {
   key: string
@@ -30,11 +30,19 @@ type GenerationFormProps = {
 }
 
 function isImageInput(field: TemplateInputField) {
-  return field.type === "IMAGE" || field.mapsTo === "REFERENCE_IMAGE"
+  const mapsTo = field.mapsTo?.toUpperCase()
+  return (
+    field.type?.toUpperCase() === "IMAGE" ||
+    mapsTo === "REFERENCE_IMAGE" ||
+    mapsTo === "START_FRAME" ||
+    mapsTo === "END_FRAME" ||
+    mapsTo === "MODEL_PARAM"
+  )
 }
 
 function isPromptTextInput(field: TemplateInputField) {
-  return field.mapsTo === "PROMPT_TEXT"
+  const mapsTo = field.mapsTo?.toUpperCase()
+  return mapsTo === "PROMPT_TEXT" && field.type?.toUpperCase() !== "IMAGE"
 }
 
 function mapsToLabel(mapsTo: TemplateMapsToKind) {
@@ -62,11 +70,31 @@ export function GenerationForm({ template, onClose }: GenerationFormProps) {
     config: input.config,
   }))
 
+  const promptFields = fields.filter((f) => isPromptTextInput(f) && !isImageInput(f))
+  const imageFields = fields.filter((f) => isImageInput(f))
+
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isPolling, setIsPolling] = useState(false)
   const [generation, setGeneration] = useState<AdminGeneration | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [formValues, setFormValues] = useState<Record<string, any>>({})
+
+  const [balance, setBalance] = useState<number | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    api.credits
+      .getBalance()
+      .then((result) => {
+        if (!cancelled) setBalance(result.balance)
+      })
+      .catch(() => {
+        if (!cancelled) setBalance(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const creditCost = version?.creditCost ?? 0
 
@@ -85,11 +113,11 @@ export function GenerationForm({ template, onClose }: GenerationFormProps) {
       setGeneration(created as AdminGeneration)
       setIsPolling(true)
     } catch (err: any) {
-      setError(
-        err?.message ||
-          err?.status?.toString() ||
-          "Failed to start generation",
-      )
+      const message =
+        err?.issues?.length > 0
+          ? err.issues.map((i: any) => i.message).join(" ")
+          : err?.message || err?.status?.toString() || "Failed to start generation"
+      setError(message)
     } finally {
       setIsSubmitting(false)
     }
@@ -153,8 +181,17 @@ export function GenerationForm({ template, onClose }: GenerationFormProps) {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-2">
+    <div className="flex flex-col h-full max-h-[85vh] gap-4">
+
+
+       {error && (
+            <div className="rounded-lg border border-red-500/25 bg-red-500/10 p-3 text-sm text-red-400 mb-4">
+              {error}
+            </div>
+          )}
+
+      {/* Header */}
+      <div className="flex flex-col gap-2 pb-4 border-b border-line">
         <span className="font-mono text-xs uppercase tracking-[0.24em] text-accent">
           Create Video
         </span>
@@ -166,172 +203,231 @@ export function GenerationForm({ template, onClose }: GenerationFormProps) {
         </p>
       </div>
 
-      <div className="rounded-xl border border-line bg-surface p-4">
-        <div className="flex items-center justify-between mb-4">
-          <span className="font-mono text-[10px] uppercase tracking-wider text-faint">
-            Credits
-          </span>
-          <span className="font-display text-sm font-bold text-foreground">
-            {creditCost} cr
-          </span>
-        </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {fields.map((field) => {
-            const isImg = isImageInput(field)
-            const isText = isPromptTextInput(field)
-            const value = formValues[field.key]
-
-            return (
-              <div
-                key={field.key}
-                className="space-y-2"
-              >
-                <label className="flex items-center gap-2 text-sm font-medium text-foreground">
-                  {field.label}
-                  {field.mapsTo && (
-                    <span className="ml-auto px-2 py-0.5 rounded border border-line-strong text-[10px] font-mono uppercase text-faint">
-                      {mapsToLabel(field.mapsTo)}
-                    </span>
-                  )}
-                </label>
-                {field.helpText && (
-                  <p className="text-[10px] text-muted">{field.helpText}</p>
-                )}
-
-                {isImg ? (
-                  <div className="flex items-center gap-3">
-                    <span className="text-muted">🖼️</span>
-                    <input
-                      type="text"
-                      placeholder="Paste image URL or asset path"
-                      value={value ?? ""}
-                      onChange={(e) =>
-                        setFormValues({ ...formValues, [field.key]: e.target.value })
-                      }
-                      className="flex-1 rounded-full border border-line-strong bg-surface py-2 pl-4 pr-4 text-sm text-foreground outline-none transition-colors focus:border-accent/60 placeholder:text-faint"
-                    />
-                  </div>
-                ) : isText ? (
-                  <div className="relative">
-                    <input
-                      type="text"
-                      placeholder={field.promptHint ?? "Enter prompt text"}
-                      value={value ?? ""}
-                      onChange={(e) =>
-                        setFormValues({ ...formValues, [field.key]: e.target.value })
-                      }
-                      className="w-full rounded-full border border-line-strong bg-surface py-2 pl-4 pr-4 text-sm text-foreground outline-none transition-colors focus:border-accent/60 placeholder:text-faint"
-                    />
-                  </div>
-                ) : field.type === "SELECT" ? (
-                  <select
-                    value={value ?? ""}
-                    onChange={(e) =>
-                      setFormValues({ ...formValues, [field.key]: e.target.value })
-                    }
-                    className="w-full rounded-full border border-line-strong bg-surface py-2 pl-4 pr-4 text-sm text-foreground outline-none transition-colors focus:border-accent/60"
-                  >
-                    <option value="">Select an option</option>
-                    {(field.config?.options ?? []).map((opt: string) => (
-                      <option key={opt} value={opt}>
-                        {opt}
-                      </option>
-                    ))}
-                  </select>
-                ) : field.type === "NUMBER" ? (
-                  <input
-                    type="number"
-                    value={value ?? ""}
-                    onChange={(e) =>
-                      setFormValues({ ...formValues, [field.key]: e.target.value })
-                    }
-                    className="w-full rounded-full border border-line-strong bg-surface py-2 pl-4 pr-4 text-sm text-foreground outline-none transition-colors focus:border-accent/60"
-                  />
-                ) : field.type === "TOGGLE" ? (
-                  <label className="flex items-center gap-3 text-sm text-foreground cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={value === true || value === "true"}
-                      onChange={(e) =>
-                        setFormValues({ ...formValues, [field.key]: e.target.checked })
-                      }
-                      className="rounded border-border-strong bg-surface text-accent focus:ring-accent"
-                    />
-                    <span>Enabled</span>
-                  </label>
-                ) : (
-                  <input
-                    type="text"
-                    value={value ?? ""}
-                    onChange={(e) =>
-                      setFormValues({ ...formValues, [field.key]: e.target.value })
-                    }
-                    className="w-full rounded-full border border-line-strong bg-surface py-2 pl-4 pr-4 text-sm text-foreground outline-none transition-colors focus:border-accent/60"
-                  />
-                )}
-              </div>
-            )
-          })}
-
-          {error && (
-            <div className="rounded-lg border border-red-500/25 bg-red-500/10 p-3 text-sm text-red-400">
-              {error}
+      {/* Main grid: Left = inputs (2 cols), Right = actions + status (1 col) */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 h-full">
+        {/* Left Column: Text Inputs */}
+        <div className="lg:col-span-2 flex flex-col gap-4 h-full">
+          <div className="rounded-xl border border-line bg-surface p-4">
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-line/50 bg-surface-2/30 mb-4">
+              <TextIcon className="h-4 w-4 text-accent" />
+              <span className="font-mono text-[10px] uppercase tracking-wider text-accent">
+                Text Prompts
+              </span>
             </div>
-          )}
 
-          <Button
-            type="submit"
-            disabled={isSubmitting || isPolling || creditCost > 0}
-            className="w-full bg-accent hover:bg-accent-dim disabled:opacity-50"
-          >
-            {isSubmitting ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : isPolling ? (
-              <RefreshCw className="h-4 w-4 animate-spin" />
+            {promptFields.length > 0 ? (
+              <div className="space-y-3">
+                {promptFields.map((field) => {
+                  const value = formValues[field.key]
+
+                  return (
+                    <div key={field.key} className="space-y-2">
+                      <label className="flex items-center gap-2 text-sm font-medium text-foreground">
+                        {field.label}
+                        {field.required && <span className="ml-auto text-xs text-accent">Required</span>}
+                      </label>
+                      {field.helpText && (
+                        <p className="text-[10px] text-muted">{field.helpText}</p>
+                      )}
+                      <input
+                        type="text"
+                        placeholder={field.promptHint ?? "Enter prompt text"}
+                        value={value ?? ""}
+                        onChange={(e) =>
+                          setFormValues({ ...formValues, [field.key]: e.target.value })
+                        }
+                        className="w-full rounded-full border border-line-strong bg-surface py-2 pl-4 pr-4 text-sm text-foreground outline-none transition-colors focus:border-accent/60 placeholder:text-faint"
+                      />
+                    </div>
+                  )
+                })}
+              </div>
             ) : (
-              <Play className="h-4 w-4" />
+              <div className="flex items-center justify-center py-8 text-muted text-sm">
+                No text inputs configured for this template
+              </div>
             )}
-            {isSubmitting || isPolling ? "Processing…" : "Generate Video"}
-          </Button>
-        </form>
-      </div>
-
-      {generation && (
-        <div className="rounded-xl border border-line bg-surface p-4">
-          <div className="flex items-center justify-between mb-3">
-            <span className="font-mono text-[10px] uppercase tracking-wider text-faint">
-              Status
-            </span>
-            <span className="font-mono text-xs font-medium">
-              {generation.status?.toLowerCase().replace(/_/g, " ")}
-            </span>
           </div>
 
-          {isCompleted && generation.outputAssetId && (
-            <div className="flex items-center gap-3">
-              <Video className="h-4 w-4 text-accent" />
-              <span className="text-sm text-foreground">Generation completed</span>
+          <div className="rounded-xl border border-line bg-surface p-4">
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-line/50 bg-surface-2/30 mb-4">
+              <ImageIcon className="h-4 w-4 text-accent" />
+              <span className="font-mono text-[10px] uppercase tracking-wider text-accent">
+                Reference Images
+              </span>
             </div>
-          )}
 
-          {isFailed && (
-            <div className="flex items-center gap-3">
-              <RefreshCw className="h-4 w-4 text-red-400" />
-              <button
-                onClick={handleRetry}
-                className="text-xs font-medium text-accent hover:underline"
-              >
-                Try again
-              </button>
-            </div>
-          )}
+            {imageFields.length > 0 ? (
+              <div className="space-y-3">
+                {imageFields.map((field) => {
+                  const value = formValues[field.key]
 
-          {generation.failureReason && (
-            <p className="mt-2 text-xs text-red-400">{generation.failureReason}</p>
-          )}
+                  return (
+                    <div key={field.key} className="space-y-2">
+                      {/* <label className="flex items-center gap-2 text-sm font-medium text-foreground">
+                        {field.label}
+                        {field.required && <span className="ml-auto text-xs text-accent">Required</span>}
+                      </label> */}
+                      {field.helpText && (
+                        <p className="text-[10px] text-muted">{field.helpText}</p>
+                      )}
+                      <ImageUpload
+                        value={value ?? null}
+                        onChange={(val) =>
+                          setFormValues({ ...formValues, [field.key]: val })
+                        }
+                        label={field.label}
+                      />
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="flex items-center justify-center py-8 text-muted text-sm">
+                No reference images configured for this template
+              </div>
+            )}
+          </div>
+
+
         </div>
-      )}
+
+        {/* Right Column: Actions & Status */}
+        <div className="flex flex-col gap-4 h-full">
+          {/* Credit info */}
+          <div className="rounded-xl border border-line bg-surface p-4">
+            <div className="flex items-center justify-between mb-4">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-faint">
+                Credits Required
+              </span>
+              <span className="font-display text-sm font-bold text-foreground">
+                {creditCost} cr
+              </span>
+            </div>
+
+            {creditCost > 0 &&
+              balance !== null &&
+              balance < creditCost && (
+              <p className="text-xs text-red-400 mt-1 text-center">
+                Insufficient credits ({balance} available, {creditCost} required)
+              </p>
+            )}
+
+            <Button
+              type="button"
+              disabled={
+                isSubmitting ||
+                isPolling ||
+                (creditCost > 0 && balance !== null && balance < creditCost)
+              }
+              className="w-full bg-accent hover:bg-accent-dim disabled:opacity-50"
+              onClick={handleSubmit}
+            >
+              {isSubmitting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : isPolling ? (
+                <RefreshCw className="h-4 w-4 animate-spin" />
+              ) : (
+                <Play className="h-4 w-4" />
+              )}
+              {isSubmitting || isPolling ? "Processing…" : "Generate Video"}
+            </Button>
+          </div>
+
+          {/* Generation status & result */}
+          <div className="flex-1 rounded-xl border border-line bg-surface p-4">
+            <div className="flex items-center justify-between mb-3">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-faint">
+                Status
+              </span>
+              {generation && (
+                <span className="font-mono text-xs font-medium">
+                  {generation.status?.toLowerCase().replace(/_/g, " ")}
+                </span>
+              )}
+            </div>
+
+            {generation ? (
+              <div className="space-y-4">
+                {isCompleted && generation.outputAssetId && (
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center gap-3 text-accent">
+                      <Video className="h-4 w-4" />
+                      <span className="text-sm font-medium text-foreground">
+                        Video Ready
+                      </span>
+                    </div>
+                    <div className="aspect-[16/9] w-full rounded-xl border border-line bg-surface-2 overflow-hidden flex items-center justify-center">
+                      <video
+                        className="w-full h-full object-cover"
+                        autoPlay
+                        loop
+                        muted
+                        playsInline
+                        poster={template.activeVersion?.posterUrl || undefined}
+                      >
+                        {generation.outputUrl ? (
+                          <source src={generation.outputUrl} type="video/mp4" />
+                        ) : null}
+                        Your browser does not support the video tag.
+                      </video>
+                    </div>
+                    <Button
+                      variant="outline"
+                      className="w-full"
+                      onClick={() => {
+                        setGeneration(null)
+                        setIsPolling(false)
+                      }}
+                    >
+                      Generate Another
+                    </Button>
+                  </div>
+                )}
+
+                {isFailed && (
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center gap-3 text-red-400">
+                      <RefreshCw className="h-4 w-4" />
+                      <span className="text-sm font-medium text-red-400">
+                        Generation Failed
+                      </span>
+                    </div>
+                    {generation.failureReason && (
+                      <p className="text-xs text-red-400">{generation.failureReason}</p>
+                    )}
+                    <Button variant="outline" className="w-full" onClick={handleRetry}>
+                      Try Again
+                    </Button>
+                  </div>
+                )}
+
+                {generation.status && !isCompleted && !isFailed && (
+                  <div className="flex items-center gap-3 text-cyan">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span className="text-sm font-medium text-cyan">
+                      Processing Video…
+                    </span>
+                  </div>
+                )}
+
+                {!generation && (
+                  <div className="flex flex-col items-center justify-center py-12 text-muted">
+                    <Play className="h-8 w-8 text-muted/50" />
+                    <p className="text-xs mt-2">Fill inputs above and click Generate to start rendering</p>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-col items-center justify-center py-12 text-muted">
+                <Play className="h-8 w-8 text-muted/50" />
+                <p className="text-xs mt-2">Configure inputs above and click Generate to start rendering</p>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   )
 }
