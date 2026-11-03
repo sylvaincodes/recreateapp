@@ -18,6 +18,10 @@ import { CreditsModule } from "./credits/credits.module.js";
 import { GenerationsModule } from "./generations/generations.module.js";
 import { PricingSettingsModule } from "./pricing-settings/pricing-settings.module.js";
 import { MarkupOverridesModule } from "./markup-overrides/markup-overrides.module.js";
+import { BillingModule } from "./billing/billing.module.js";
+import { SubscriptionsModule } from "./subscriptions/subscriptions.module.js";
+import { CreditPacksModule } from "./credit-packs/credit-packs.module.js";
+import { StripeWebhookModule } from "./webhooks/stripe/stripe-webhook.module.js";
 
 @Module({
   imports: [
@@ -38,6 +42,10 @@ import { MarkupOverridesModule } from "./markup-overrides/markup-overrides.modul
     GenerationsModule,
     PricingSettingsModule,
     MarkupOverridesModule,
+    BillingModule,
+    SubscriptionsModule,
+    CreditPacksModule,
+    StripeWebhookModule,
   ],
   controllers: [HealthController],
   providers: [],

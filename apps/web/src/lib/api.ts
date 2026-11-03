@@ -5,21 +5,29 @@ import type {
   AdminUser,
   Asset,
   Category,
+  CreateCreditPackInput,
   CreatePriceInput,
   CreateProviderModelInput,
   CreateTemplateInput,
+  CreateSubscriptionPlanInput,
   GenerateVideoRequestDto,
+  CreditGrant,
+  CreditPack,
   ModelPrice,
   PricingPreviewRequest,
   PricingPreviewResponse,
   ProviderModel,
+  SubscriptionPlan,
+  UpdateCreditPackInput,
   UpdatePriceInput,
   UpdateProviderModelInput,
+  UpdateSubscriptionPlanInput,
   UpdateTemplateInput,
   UploadCompleteInput,
   UploadCompleteResult,
   UploadPresignInput,
   UploadPresignResult,
+  UserSubscription,
 } from "@repo/shared"
 import { getToken } from "./auth-client"
 
@@ -336,6 +344,43 @@ export const api = {
           method: "DELETE",
         }),
     },
+    subscriptionPlans: {
+      getAll: () =>
+        apiRequestWithCache<SubscriptionPlan[]>("/admin/subscription-plans"),
+      getById: (id: string) =>
+        apiRequestWithCache<SubscriptionPlan>(
+          `/admin/subscription-plans/${id}`,
+        ),
+      create: (data: CreateSubscriptionPlanInput) =>
+        apiRequestWithCache<SubscriptionPlan>("/admin/subscription-plans", {
+          method: "POST",
+          body: JSON.stringify(data),
+        }),
+      update: (id: string, data: UpdateSubscriptionPlanInput) =>
+        apiRequestWithCache<SubscriptionPlan>(
+          `/admin/subscription-plans/${id}`,
+          {
+            method: "PUT",
+            body: JSON.stringify(data),
+          },
+        ),
+    },
+    creditPacks: {
+      getAll: () =>
+        apiRequestWithCache<CreditPack[]>("/admin/credit-packs"),
+      getById: (id: string) =>
+        apiRequestWithCache<CreditPack>(`/admin/credit-packs/${id}`),
+      create: (data: CreateCreditPackInput) =>
+        apiRequestWithCache<CreditPack>("/admin/credit-packs", {
+          method: "POST",
+          body: JSON.stringify(data),
+        }),
+      update: (id: string, data: UpdateCreditPackInput) =>
+        apiRequestWithCache<CreditPack>(`/admin/credit-packs/${id}`, {
+          method: "PUT",
+          body: JSON.stringify(data),
+        }),
+    },
     uploads: {
       presign: (data: UploadPresignInput) =>
         apiRequestWithCache<PresignUploadResult>("/admin/uploads/presign", {
@@ -389,7 +434,24 @@ export const api = {
         method: "POST",
       }),
   },
-  credits: {
-    getBalance: () => apiRequestWithCache<{ balance: number }>("/credits/balance"),
-  },
-}
+    credits: {
+      getBalance: () => apiRequestWithCache<{ balance: number }>("/credits/balance"),
+    },
+    subscription: {
+      get: () => apiRequestWithCache<UserSubscription>("/user/subscription"),
+      grantMonthly: () =>
+        apiRequestWithCache<CreditGrant>(
+          "/user/subscription/grant-monthly",
+          { method: "POST" },
+        ),
+    },
+    creditPacks: {
+      getAll: () =>
+        apiRequestWithCache<CreditPack[]>("/user/credit-packs"),
+      purchase: (packId: string) =>
+        apiRequestWithCache<{ bucket: CreditPack; grant: CreditGrant; pack: CreditPack }>(
+          `/user/credit-packs/${packId}/purchase`,
+          { method: "POST" },
+        ),
+    },
+  }

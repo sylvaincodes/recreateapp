@@ -10,6 +10,7 @@ const DEFAULT_TEMPLATE: AdminTemplate = {
   id: "",
   slug: "",
   status: "DRAFT",
+  accessLevel: "FREE",
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
 }

@@ -1,0 +1,14 @@
+import { Module } from "@nestjs/common";
+import { PrismaModule } from "../../prisma/prisma.module.js";
+import { StripeWebhookController } from "./stripe-webhook.controller.js";
+import { BillingWebhookEventService } from "./billing-webhook-event.service.js";
+import { BillingModule } from "../../billing/billing.module.js";
+import { SubscriptionsModule } from "../../subscriptions/subscriptions.module.js";
+
+@Module({
+  imports: [PrismaModule, BillingModule, SubscriptionsModule],
+  providers: [BillingWebhookEventService],
+  controllers: [StripeWebhookController],
+  exports: [BillingWebhookEventService],
+})
+export class StripeWebhookModule {}

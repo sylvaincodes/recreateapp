@@ -1,37 +1,57 @@
-// src/prisma/prisma.service.ts
-import { INestApplication, Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
+import {
+  INestApplication,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from "@nestjs/common";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+export class PrismaService
+  extends PrismaClient
+  implements OnModuleInit, OnModuleDestroy
+{
+  private readonly logger = new Logger(PrismaService.name);
+
   constructor() {
-    const adapter = new PrismaPg({
-      connectionString: process.env.DATABASE_URL,
-    });
+    const connectionString = process.env.DATABASE_URL;
+
+    if (!connectionString) {
+      throw new Error("DATABASE_URL is not defined");
+    }
+
+    const adapter = new PrismaPg({ connectionString });
 
     super({
       adapter,
       log:
-        process.env.NODE_ENV === 'development'
-          ? ['query', 'error', 'warn']
-          : ['error'],
+        process.env.NODE_ENV === "development"
+          ? ["query", "error", "warn"]
+          : ["error"],
     });
   }
 
   async onModuleInit() {
-    await this.$connect();
-    const result = await this.$queryRaw`SELECT 1 AS ok`;
-  console.log('Database connected successfully!', result);
+    try {
+      await this.$connect();
+      const result = await this.$queryRaw<{ ok: number }[]>`SELECT 1 AS ok`;
+
+      this.logger.log(`Database connected successfully: ${JSON.stringify(result)}`);
+    } catch (error) {
+      this.logger.error("Database connection failed", error);
+      throw error;
+    }
   }
 
   async onModuleDestroy() {
     await this.$disconnect();
-    console.log('Database disconnected successfully!');
+    this.logger.log("Database disconnected successfully");
   }
 
   enableShutdownHooks(app: INestApplication) {
-    process.on("beforeExit", async () => {
+    process.once("beforeExit", async () => {
       await app.close();
     });
   }

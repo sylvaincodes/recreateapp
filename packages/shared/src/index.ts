@@ -1,11 +1,11 @@
 import { z } from 'zod';
-import type { ReferenceSyntax } from './placeholders.ts';
 import { placeholderKeySchema } from './placeholders.ts';
+import type { ReferenceSyntax } from './placeholders.ts';
 import { slugSchema } from './slug.ts';
 
 export * from './placeholders.ts';
-export * from './slug.ts';
 export * from './pricing.ts';
+export * from './slug.ts';
 
 // ============================================================================
 // Template Input (shared between web and API)
@@ -172,7 +172,7 @@ export const pricingPreviewRequestSchema = z.object({
   modelId: z.string().uuid("Invalid model ID format"),
   accessLevel: z.enum(["FREE", "PAID"]),
   settings: z.object({
-    duration: z.number().int().positive("Duration must be positive"),
+    duration: z.number().int().positive("Duration must be positive").optional(),
     resolution: z.string().optional(),
     audio: z.boolean().optional(),
     aspectRatio: z.string().optional(),
@@ -276,6 +276,9 @@ export type AssetModerationStatus = "PENDING" | "APPROVED" | "REJECTED";
 export type CreditTierName = "LITE" | "STANDARD" | "PREMIUM" | "ULTRA";
 export type AccessLevel = "FREE" | "PAID";
 export type TemplateStatus = "DRAFT" | "TESTING" | "PUBLISHED" | "ARCHIVED";
+export type SubscriptionStatus = "ACTIVE" | "CANCELED" | "PAST_DUE" | "PAUSED";
+export type BillingProvider = "STRIPE";
+export type CreditBucketType = "SUBSCRIPTION" | "PURCHASE";
 export type GenerationStatus = "QUEUED" | "SUBMITTING" | "AMBIGUOUS_SUBMISSION" | "PROCESSING" | "FINALIZING" | "COMPLETED" | "FAILED" | "CANCELLED";
 export type OutboxEventStatus = "PENDING" | "PUBLISHED" | "FAILED";
 export type TemplateVersionState = "DRAFT" | "PUBLISHED" | "ARCHIVED";
@@ -475,6 +478,7 @@ export interface PricingPreviewResponse {
   matchedPriceId?: string | null;
   matchedPriceVariantKey?: string | null;
   error?: string;
+  customerPriceMicros?: number;
 }
 
 export interface CreditTier {
@@ -558,7 +562,7 @@ export interface AdminTemplateVersion {
   creditCost: number;
   creditTier?: CreditTierName;
   creditCostOverride?: number | null;
-  accessLevel?: AccessLevel;
+  accessLevel: AccessLevel | "FREE";
   promptTemplate: string;
   negativePrompt: string | null;
   modelParams?: Record<string, any> | null;
@@ -601,6 +605,7 @@ export interface AdminTemplate {
   draftVersion?: AdminTemplateVersion | null;
   versions?: AdminTemplateVersion[];
   generationCount?: number;
+  accessLevel: AccessLevel;
 }
 
 export interface AdminStats {
@@ -701,3 +706,172 @@ export interface AdminSession {
   token: string;
   loggedInAt: string;
 }
+
+// ============================================================================
+// Subscription plans
+// ============================================================================
+
+export interface SubscriptionPlan {
+  id: string;
+  name: string;
+  displayName: string;
+  description?: string;
+  priceCents: number;
+  interval: string;
+  intervalCount: number;
+  creditsPerMonth: number;
+  features?: Record<string, any> | null;
+  isActive: boolean;
+  isPublic: boolean;
+  sortOrder: number;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+}
+
+export interface UserSubscription {
+  id: string;
+  userId: string;
+  planId: string;
+  plan?: SubscriptionPlan;
+  status: SubscriptionStatus;
+  currentPeriodStart: string | Date;
+  currentPeriodEnd: string | Date;
+  creditsGrantedThisPeriod: number;
+  creditsUsedThisPeriod: number;
+  provider: BillingProvider;
+  providerCustomerId?: string | null;
+  providerSubscriptionId?: string | null;
+  cancelAtPeriodEnd: boolean;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+}
+
+export interface CreditBucket {
+  id: string;
+  userId: string;
+  type: CreditBucketType;
+  initialAmount: number;
+  remainingAmount: number;
+  expiresAt?: string | Date | null;
+  sourceType: string;
+  sourceId?: string | null;
+  idempotencyKey: string;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+}
+
+export interface CreditGrant {
+  id: string;
+  userId: string;
+  subscriptionId?: string | null;
+  bucketId?: string | null;
+  credits: number;
+  type: string;
+  reason?: string | null;
+  referenceType?: string | null;
+  referenceId?: string | null;
+  expiresAt?: string | Date | null;
+  createdAt: string | Date;
+  idempotencyKey: string;
+}
+
+export interface CreditPack {
+  id: string;
+  name: string;
+  credits: number;
+  priceCents: number;
+  isActive: boolean;
+  sortOrder: number;
+  createdAt: string | Date;
+}
+
+export interface BillingPrice {
+  id: string;
+  planId?: string | null;
+  creditPackId?: string | null;
+  provider: BillingProvider;
+  providerPriceId: string;
+  currency: string;
+  amountCents: number;
+  interval?: string | null;
+  isActive: boolean;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+}
+
+export interface DailyFreeGeneration {
+  id: string;
+  userId: string;
+  date: string | Date;
+  count: number;
+  spendingMicros: number;
+}
+
+export interface BillingWebhookEvent {
+  id: string;
+  provider: BillingProvider;
+  providerEventId: string;
+  eventType: string;
+  processedAt?: string | Date | null;
+  createdAt: string | Date;
+}
+
+// ============================================================================
+// Subscription plan schemas
+// ============================================================================
+
+export const createSubscriptionPlanSchema = z.object({
+  name: z.string().min(1, "Plan name is required"),
+  displayName: z.string().min(1, "Display name is required"),
+  description: z.string().optional(),
+  priceCents: z.number().int().nonnegative("Price must be non-negative"),
+  interval: z.enum(["MONTH", "YEAR", "NONE"]).default("MONTH"),
+  intervalCount: z.number().int().positive().default(1),
+  creditsPerMonth: z.number().int().nonnegative().default(0),
+  features: z.record(z.any()).optional(),
+  isActive: z.boolean().default(true),
+  isPublic: z.boolean().default(true),
+  sortOrder: z.number().int().default(0),
+});
+
+export const updateSubscriptionPlanSchema = createSubscriptionPlanSchema.partial();
+
+export type CreateSubscriptionPlanInput = z.infer<typeof createSubscriptionPlanSchema>;
+export type UpdateSubscriptionPlanInput = z.infer<typeof updateSubscriptionPlanSchema>;
+
+// ============================================================================
+// Credit pack schemas
+// ============================================================================
+
+export const createCreditPackSchema = z.object({
+  name: z.string().min(1, "Pack name is required"),
+  credits: z.number().int().positive("Credits must be positive"),
+  priceCents: z.number().int().positive("Price must be positive"),
+  isActive: z.boolean().default(true),
+  sortOrder: z.number().int().default(0),
+});
+
+export const updateCreditPackSchema = createCreditPackSchema.partial();
+
+export type CreateCreditPackInput = z.infer<typeof createCreditPackSchema>;
+export type UpdateCreditPackInput = z.infer<typeof updateCreditPackSchema>;
+
+// ============================================================================
+// Billing price schemas
+// ============================================================================
+
+export const createBillingPriceSchema = z.object({
+  planId: z.string().uuid().optional(),
+  creditPackId: z.string().uuid().optional(),
+  provider: z.enum(["STRIPE"]),
+  providerPriceId: z.string().min(1, "Provider price ID is required"),
+  currency: z.string().default("usd"),
+  amountCents: z.number().int().nonnegative(),
+  interval: z.string().optional(),
+  isActive: z.boolean().default(true),
+});
+
+export const updateBillingPriceSchema = createBillingPriceSchema.partial();
+
+export type CreateBillingPriceInput = z.infer<typeof createBillingPriceSchema>;
+export type UpdateBillingPriceInput = z.infer<typeof updateBillingPriceSchema>;

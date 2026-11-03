@@ -1,13 +1,17 @@
 // src/config/config.module.ts
-import { Module } from "@nestjs/common";
-import { ConfigModule as NestConfigModule, ConfigService } from "@nestjs/config";
+import { Logger, Module } from "@nestjs/common";
+import { ConfigService, ConfigModule as NestConfigModule } from "@nestjs/config";
+import { resolve } from "path";
 import { envSchema } from "./env.schema.js";
-
+Logger.error(
+  "[Stripe] Secret key loaded:",
+  Boolean(process.env.STRIPE_SECRET_KEY),
+);
 @Module({
   imports: [
     NestConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: [".env"],
+      envFilePath: resolve(process.cwd(), ".env"),
       validate: (env: Record<string, unknown>) => {
         const parsed = envSchema.safeParse(env);
         if (!parsed.success) {

@@ -76,18 +76,92 @@ export class CreditsService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      // Fetch all credit buckets with remaining amount, ordered by priority
+      const buckets = await tx.creditBucket.findMany({
+        where: {
+          userId,
+          remainingAmount: { gt: 0 },
+        },
+        orderBy: [
+          { type: "asc" }, // SUBSCRIPTION comes before PURCHASE alphabetically
+          { expiresAt: "asc" }, // earliest expiry first
+        ],
+      });
+
+      if (buckets.length === 0) {
+        throw new ForbiddenException(
+          "Insufficient credits: no credit buckets available",
+        );
+      }
+
+      const totalAvailable = buckets.reduce(
+        (sum, b) => sum + b.remainingAmount,
+        0,
+      );
+
+      if (totalAvailable < amount) {
+        throw new ForbiddenException(
+          `Insufficient credits: ${totalAvailable} available, ${amount} required`,
+        );
+      }
+
+      // Allocate credits from buckets
+      let remainingAmount = amount;
+      const allocations: Array<{
+        bucketId: string;
+        bucketType: string;
+        amount: number;
+      }> = [];
+
+      for (const bucket of buckets) {
+        if (remainingAmount <= 0) break;
+
+        const deduct = Math.min(bucket.remainingAmount, remainingAmount);
+
+        await tx.creditBucket.update({
+          where: { id: bucket.id },
+          data: {
+            remainingAmount: bucket.remainingAmount - deduct,
+          },
+        });
+
+        allocations.push({
+          bucketId: bucket.id,
+          bucketType: bucket.type,
+          amount: deduct,
+        });
+
+        remainingAmount -= deduct;
+      }
+
+      // Generate a single allocationId for this reservation
+      const allocationId = `alloc:${userId}:${Date.now()}`;
+
+      // Record one CreditTransaction per bucket allocation
+      for (const alloc of allocations) {
+        await tx.creditTransaction.create({
+          data: {
+            userId,
+            type: CreditTransactionType.RESERVE,
+            creditType: alloc.bucketType as any,
+            amount: alloc.amount,
+            balanceAfter: 0, // Will be updated after all allocations
+            referenceType,
+            referenceId,
+            provider: "STRIPE",
+            allocationId,
+            reason,
+          },
+        });
+      }
+
+      // Update Profile.credits as cached aggregate
       const profile = await tx.profile.findUnique({
         where: { id: userId },
       });
 
       if (!profile) {
         throw new NotFoundException(`Profile ${userId} not found`);
-      }
-
-      if (profile.credits < amount) {
-        throw new ForbiddenException(
-          `Insufficient credits: ${profile.credits} available, ${amount} required`,
-        );
       }
 
       const newBalance = profile.credits - amount;
@@ -97,15 +171,15 @@ export class CreditsService {
         data: { credits: newBalance },
       });
 
-      await tx.creditTransaction.create({
-        data: {
+      // Update balanceAfter on all transactions
+      await tx.creditTransaction.updateMany({
+        where: {
           userId,
+          allocationId,
           type: CreditTransactionType.RESERVE,
-          amount,
+        },
+        data: {
           balanceAfter: newBalance,
-          ...(referenceType ? { referenceType } : {}),
-          ...(referenceId ? { referenceId } : {}),
-          ...(reason ? { reason } : {}),
         },
       });
 
@@ -233,6 +307,95 @@ export class CreditsService {
       });
 
       return { balance: newBalance, refunded: amount };
+    });
+  }
+
+  async refundCreditsToBuckets({
+    userId,
+    allocationId,
+    reason,
+  }: {
+    userId: string;
+    allocationId: string;
+    reason?: string;
+  }): Promise<{ balance: number; refunded: number }> {
+    // Find all RESERVE transactions with this allocationId
+    const reservations = await this.prisma.creditTransaction.findMany({
+      where: {
+        userId,
+        type: CreditTransactionType.RESERVE,
+        allocationId,
+      },
+    });
+
+    if (reservations.length === 0) {
+      throw new NotFoundException(
+        `No reservation found with allocationId ${allocationId}`,
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      let totalRefunded = 0;
+
+      for (const reservation of reservations) {
+        // Add amount back to the bucket
+        await tx.creditBucket.update({
+          where: { id: reservation.bucketId as string },
+          data: {
+            remainingAmount: {
+              increment: reservation.amount,
+            },
+          },
+        });
+
+        totalRefunded += reservation.amount;
+      }
+
+      // Get profile for balance update
+      const profile = await tx.profile.findUnique({
+        where: { id: userId },
+      });
+
+      if (!profile) {
+        throw new NotFoundException(`Profile ${userId} not found`);
+      }
+
+      const newBalance = profile.credits + totalRefunded;
+
+      await tx.profile.update({
+        where: { id: userId },
+        data: { credits: newBalance },
+      });
+
+      // Record refund transactions
+      for (const reservation of reservations) {
+        await tx.creditTransaction.create({
+          data: {
+            userId,
+            type: CreditTransactionType.REFUND,
+            creditType: reservation.creditType as any,
+            amount: reservation.amount,
+            balanceAfter: newBalance,
+            referenceType: "Generation",
+            referenceId: reservation.referenceId,
+            provider: "STRIPE",
+            allocationId,
+            reason: reason || `Generation failed: refunded ${reservation.amount} credits`,
+          },
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          actor: userId,
+          action: "credits.refund",
+          entity: "Profile",
+          entityId: userId,
+          after: { credits: newBalance, refunded: totalRefunded },
+        },
+      });
+
+      return { balance: newBalance, refunded: totalRefunded };
     });
   }
 

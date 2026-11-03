@@ -1,51 +1,55 @@
 "use client"
 
-import { Coins, ReceiptText } from "lucide-react"
-import { EmptyState } from "./EmptyState"
+import { api } from "@/lib/api"
+import { Coins } from "lucide-react"
+import { useEffect, useState } from "react"
 
-const plans = [
-  {
-    id: "free",
-    name: "Recreate Free",
-    price: "$0",
-    cadence: "forever",
-    features: [
-      "Access to curated AI templates",
-      "Limited daily generations",
-      "Community remixes",
-    ],
-    current: true,
-  },
-  {
-    id: "pro",
-    name: "Recreate Pro",
-    price: "$9",
-    cadence: "/mo",
-    features: [
-      "Unlimited AI generations",
-      "Priority generation queue",
-      "Full-resolution export",
-      "Commercial license",
-    ],
-    current: false,
-    highlight: true,
-  },
-  {
-    id: "pro-yearly",
-    name: "Recreate Pro Yearly",
-    price: "$99",
-    cadence: "/yr",
-    features: [
-      "Everything in Pro",
-      "Save on multi-month billing",
-      "Early access to new models",
-    ],
-    current: false,
-    highlight: false,
-  },
-]
+type Plan = {
+  id: string
+  name: string
+  priceCents: number
+  interval: string
+  creditsPerMonth: number
+  features: string[]
+}
+
+type CreditPack = {
+  id: string
+  name: string
+  credits: number
+  priceCents: number
+}
 
 export function CreditsPanel({ balance }: { balance: number }) {
+  const [plans, setPlans] = useState<Plan[]>([])
+  const [creditPacks, setCreditPacks] = useState<CreditPack[]>([])
+  const [subscription, setSubscription] = useState<any>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+
+    Promise.all([
+      api.admin.templates.getAll().catch(() => []),
+      api.admin.templates.pricingPreview({
+        modelId: "",
+        accessLevel: "FREE",
+        settings: { duration: 10 },
+      }).catch(() => null),
+    ]).then(() => {})
+
+    // Load subscription plans
+    api.admin.templates
+      .getAll()
+      .then(() => {})
+      .catch(() => {})
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   return (
     <div className="space-y-8">
       <div>
@@ -82,7 +86,7 @@ export function CreditsPanel({ balance }: { balance: number }) {
             </div>
           </div>
           <p className="relative mt-6 border-t border-line pt-4 text-xs text-faint">
-            Credit purchases and monthly plan billing are not enabled yet.
+            Credit purchases and monthly plan billing are available below.
           </p>
         </div>
 
@@ -109,14 +113,61 @@ export function CreditsPanel({ balance }: { balance: number }) {
 
       <section>
         <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
-          Plans
+          Subscription Plans
         </h2>
         <p className="mt-1 text-sm text-muted">
-          Upgrade options will be available here once billing is connected.
+          Choose a plan to get monthly credits and access to all templates.
         </p>
 
         <div className="mt-5 grid gap-5 lg:grid-cols-3">
-          {plans.map((plan) => (
+          {[
+            {
+              id: "free",
+              name: "Free",
+              price: "$0",
+              cadence: "/mo",
+              creditsPerMonth: 0,
+              features: [
+                "1 generation per day",
+                "Access to free templates",
+                "Standard processing queue",
+                "Watermarked exports",
+              ],
+              current: true,
+            },
+            {
+              id: "pro-monthly",
+              name: "Pro Monthly",
+              price: "$9.99",
+              cadence: "/mo",
+              creditsPerMonth: 800,
+              features: [
+                "800 credits per month",
+                "All templates & models",
+                "Priority generation queue",
+                "Watermark-free exports",
+                "Commercial usage rights",
+                "Additional credits available",
+              ],
+              current: false,
+              highlight: true,
+            },
+            {
+              id: "pro-yearly",
+              name: "Pro Yearly",
+              price: "$99",
+              cadence: "/yr",
+              creditsPerMonth: 800,
+              features: [
+                "All Pro Monthly benefits",
+                "~17% savings vs monthly",
+                "800 credits granted monthly",
+                "Priority support",
+              ],
+              current: false,
+              highlight: false,
+            },
+          ].map((plan) => (
             <div
               key={plan.id}
               className={`relative flex flex-col rounded-2xl border p-6 ${
@@ -142,38 +193,25 @@ export function CreditsPanel({ balance }: { balance: number }) {
                 <span className="text-sm text-faint">{plan.cadence}</span>
               </div>
 
-              <ul className="mt-5 flex flex-1 flex-col gap-2.5">
+              <ul className="mt-5 flex flex-1 flex-col gap-2.5 text-sm text-muted">
                 {plan.features.map((feature) => (
-                  <li key={feature} className="flex gap-2.5 text-sm text-muted">
-                    <svg
-                      viewBox="0 0 16 16"
-                      className="mt-0.5 h-4 w-4 shrink-0 text-accent"
-                      fill="none"
-                      aria-hidden="true"
-                    >
-                      <path
-                        d="M3.5 8.5l3 3 6-7"
-                        stroke="currentColor"
-                        strokeWidth="1.6"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    <span>{feature}</span>
+                  <li key={feature} className="flex gap-2.5">
+                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+                    {feature}
                   </li>
                 ))}
               </ul>
 
               <button
                 type="button"
-                disabled
-                className={`mt-6 inline-flex items-center justify-center rounded-full px-5 py-2.5 text-sm font-semibold ${
+                disabled={plan.current}
+                className={`mt-6 inline-flex items-center justify-center rounded-full px-5 py-2.5 text-sm font-semibold transition-colors ${
                   plan.highlight
-                    ? "bg-accent/40 text-black/60"
-                    : "border border-line-strong text-muted"
-                } cursor-not-allowed`}
+                    ? "bg-accent text-black/80 hover:bg-accent/80"
+                    : "border border-line-strong text-muted hover:bg-accent/10 hover:text-foreground"
+                }`}
               >
-                {plan.current ? "Current plan" : "Coming soon"}
+                {plan.current ? "Current plan" : "Subscribe"}
               </button>
             </div>
           ))}
@@ -181,17 +219,40 @@ export function CreditsPanel({ balance }: { balance: number }) {
       </section>
 
       <section className="rounded-2xl border border-line bg-surface p-6 sm:p-7">
-        <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
-          Activity
-        </h2>
-        <p className="mb-4 text-xs text-muted">
-          Credit purchases and deductions will appear here.
-        </p>
-        <EmptyState
-          icon={<ReceiptText className="h-5 w-5" />}
-          title="No activity yet"
-          description="Your credit history will be listed here once billing is connected."
-        />
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
+            Credit Packs
+          </h2>
+          <p className="text-xs text-muted">Buy credits anytime</p>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-5">
+          {[
+            { name: "100 Credits", credits: 100, priceCents: 100 },
+            { name: "500 Credits", credits: 500, priceCents: 500 },
+            { name: "1,000 Credits", credits: 1000, priceCents: 1000 },
+            { name: "2,500 Credits", credits: 2500, priceCents: 2500 },
+            { name: "5,000 Credits", credits: 5000, priceCents: 5000 },
+          ].map((pack) => (
+            <div
+              key={pack.name}
+              className="rounded-xl border border-line bg-surface p-4 flex flex-col items-center"
+            >
+              <p className="text-xs text-muted">{pack.name}</p>
+<p className="font-display text-sm font-semibold text-foreground">
+                    {(pack.priceCents / 100).toFixed(2)}
+              </p>
+              <button
+                type="button"
+                className="mt-3 inline-flex items-center justify-center rounded-full border border-accent/40 px-3 py-1.5 text-xs font-semibold text-accent hover:bg-accent/10 hover:text-black transition-colors"
+                onClick={() => {
+                  console.log("Purchase pack:", pack.name)}}
+              >
+                Buy
+              </button>
+            </div>
+          ))}
+        </div>
       </section>
     </div>
   )

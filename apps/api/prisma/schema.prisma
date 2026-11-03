@@ -31,6 +31,10 @@ model Profile {
 
   generations Generation[]
   creditTransactions CreditTransaction[]
+  userSubscriptions UserSubscription[]
+  creditBuckets CreditBucket[]
+  creditGrants CreditGrant[]
+  dailyFreeGenerations DailyFreeGeneration[]
 }
 
 // ============================================================================
@@ -148,6 +152,184 @@ model CreditTier {
 }
 
 // ============================================================================
+// BillingProvider — payment provider enumeration
+// ============================================================================
+enum BillingProvider {
+  STRIPE
+}
+
+// ============================================================================
+// CreditBucketType — credit bucket type
+// ============================================================================
+enum CreditBucketType {
+  SUBSCRIPTION
+  PURCHASE
+}
+
+// ============================================================================
+// SubscriptionStatus — subscription lifecycle states
+// ============================================================================
+enum SubscriptionStatus {
+  ACTIVE
+  CANCELED
+  PAST_DUE
+  PAUSED
+}
+
+// ============================================================================
+// SubscriptionPlan — catalog of subscription plans
+// ============================================================================
+model SubscriptionPlan {
+  id                String   @id @default(uuid())
+  name              String   @unique
+  displayName       String
+  description       String?
+  priceCents        Int
+  interval          String
+  intervalCount     Int      @default(1)
+  creditsPerMonth   Int      @default(0)
+  features          Json?
+  isActive          Boolean  @default(true)
+  isPublic          Boolean  @default(true)
+  sortOrder         Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  userSubscriptions UserSubscription[]
+  billingPrices     BillingPrice[]
+}
+
+// ============================================================================
+// UserSubscription — active subscription per user (history preserved)
+// ============================================================================
+model UserSubscription {
+  id                String   @id @default(uuid())
+  userId            String
+  user              Profile  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planId            String
+  plan              SubscriptionPlan @relation(fields: [planId], references: [id])
+  status            SubscriptionStatus @default(ACTIVE)
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  creditsGrantedThisPeriod Int  @default(0)
+  creditsUsedThisPeriod    Int  @default(0)
+  provider            BillingProvider @default(STRIPE)
+  providerCustomerId  String?
+  providerSubscriptionId String?
+  cancelAtPeriodEnd   Boolean  @default(false)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+  creditGrants CreditGrant[]
+
+  @@index([userId, status])
+  @@index([provider, providerCustomerId])
+}
+
+// ============================================================================
+// CreditBucket — per-user credit buckets with independent expiration
+// ============================================================================
+model CreditBucket {
+  id          String   @id @default(uuid())
+  userId      String
+  user        Profile  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type        CreditBucketType
+  initialAmount Int
+  remainingAmount Int
+  expiresAt   DateTime?
+  sourceType  String
+  sourceId    String?
+  idempotencyKey String  @unique
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  creditGrants CreditGrant[]
+
+  @@index([userId, type, expiresAt])
+}
+
+// ============================================================================
+// CreditGrant — audit trail for credit grants
+// ============================================================================
+model CreditGrant {
+  id             String   @id @default(uuid())
+  userId         String
+  user           Profile  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subscriptionId String?
+  subscription   UserSubscription? @relation(fields: [subscriptionId], references: [id])
+  bucketId       String?
+  bucket         CreditBucket? @relation(fields: [bucketId], references: [id])
+  credits        Int
+  type           String   @default("SUBSCRIPTION")
+  reason         String?
+  referenceType  String?
+  referenceId    String?
+  expiresAt      DateTime?
+  createdAt      DateTime @default(now())
+  idempotencyKey String  @unique
+}
+
+// ============================================================================
+// CreditPack — purchasable credit bundles
+// ============================================================================
+model CreditPack {
+  id          String   @id @default(uuid())
+  name        String
+  credits     Int
+  priceCents  Int
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  billingPrices BillingPrice[]
+}
+
+// ============================================================================
+// BillingPrice — maps internal plans/credit packs to provider-specific price IDs
+// ============================================================================
+model BillingPrice {
+  id              String   @id @default(uuid())
+  planId          String?
+  creditPackId    String?
+  plan            SubscriptionPlan? @relation(fields: [planId], references: [id])
+  creditPack      CreditPack? @relation(fields: [creditPackId], references: [id])
+  provider        BillingProvider
+  providerPriceId String
+  currency        String   @default("usd")
+  amountCents     Int
+  interval        String?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([provider, providerPriceId])
+}
+
+// ============================================================================
+// DailyFreeGeneration — UTC daily free generation tracking
+// ============================================================================
+model DailyFreeGeneration {
+  id        String   @id @default(uuid())
+  userId    String
+  user      Profile  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date      DateTime
+  count     Int       @default(1)
+  spendingMicros Int   @default(0)
+
+  @@unique([userId, date])
+}
+
+// ============================================================================
+// BillingWebhookEvent — durable webhook idempotency record
+// ============================================================================
+model BillingWebhookEvent {
+  id              String   @id @default(uuid())
+  provider        BillingProvider
+  providerEventId String
+  eventType       String
+  processedAt     DateTime?
+  createdAt       DateTime @default(now())
+
+  @@unique([provider, providerEventId])
+}
+
+// ============================================================================
 // Category — template categories
 // ============================================================================
 model Category {
@@ -227,6 +409,7 @@ model Template {
   draftVersion     TemplateVersion?   @relation("DraftVersion", fields: [draftVersionId], references: [id], onDelete: SetNull)
   versions         TemplateVersion[] @relation("TemplateVersions")
   generations      Generation[]
+  isFreeEligible   Boolean           @default(false)
 
   @@index([status, createdAt])
 }
@@ -343,16 +526,21 @@ model CreditTransaction {
   userId    String
   user      Profile? @relation(fields: [userId], references: [id], onDelete: Cascade)
   type      CreditTransactionType
+  creditType CreditBucketType?
   amount    Int
   balanceAfter Int
   referenceType String?
   referenceId String?
   reason    String?
+  provider    BillingProvider?
+  providerPaymentId String?
+  providerMetadata Json?
+  allocationId String?
   createdAt DateTime @default(now())
 
   @@index([userId, createdAt])
   @@index([type, createdAt])
-  @@unique([userId, type, referenceType, referenceId])
+  @@unique([userId, allocationId])
 }
 
 // ============================================================================

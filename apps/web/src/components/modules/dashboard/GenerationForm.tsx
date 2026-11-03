@@ -5,6 +5,7 @@ import { api } from "@/lib/api"
 import type {
   AdminGeneration,
   AdminTemplate,
+  PricingPreviewResponse,
   TemplateInputType,
   TemplateMapsToKind
 } from "@repo/shared"
@@ -80,6 +81,8 @@ export function GenerationForm({ template, onClose }: GenerationFormProps) {
   const [formValues, setFormValues] = useState<Record<string, any>>({})
 
   const [balance, setBalance] = useState<number | null>(null)
+  const [pricing, setPricing] = useState<PricingPreviewResponse | null>(null)
+  const [pricingLoading, setPricingLoading] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -96,7 +99,48 @@ export function GenerationForm({ template, onClose }: GenerationFormProps) {
     }
   }, [])
 
-  const creditCost = version?.creditCost ?? 0
+  useEffect(() => {
+    let cancelled = false
+
+    const fetchPricing = async () => {
+      const version = template.activeVersion
+      if (!version) {
+        setPricing(null)
+        return
+      }
+
+      setPricingLoading(true)
+      try {
+        const result = await api.admin.templates.pricingPreview({
+          modelId: version.modelId,
+          accessLevel: template.accessLevel,
+          settings: {
+            duration: version.durationSec,
+            resolution: version.resolution ?? undefined,
+            audio: undefined,
+            aspectRatio: version.aspectRatio ?? undefined,
+          },
+        })
+
+        if (!cancelled) {
+          setPricing(result)
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setPricing(null)
+        }
+      } finally {
+        if (!cancelled) setPricingLoading(false)
+      }
+    }
+
+    void fetchPricing()
+    return () => {
+      cancelled = true
+    }
+  }, [template.id, version?.id, version?.modelId, template.accessLevel, version?.durationSec, version?.resolution, version?.aspectRatio])
+
+  const creditCost = pricing?.creditsPerGeneration ?? version?.creditCost ?? 0
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -182,14 +226,11 @@ export function GenerationForm({ template, onClose }: GenerationFormProps) {
 
   return (
     <div className="flex flex-col h-full max-h-[85vh] gap-4">
-
-
        {error && (
             <div className="rounded-lg border border-red-500/25 bg-red-500/10 p-3 text-sm text-red-400 mb-4">
               {error}
             </div>
-          )}
-
+        )}
       {/* Header */}
       <div className="flex flex-col gap-2 pb-4 border-b border-line">
         <span className="font-mono text-xs uppercase tracking-[0.24em] text-accent">
@@ -299,16 +340,63 @@ export function GenerationForm({ template, onClose }: GenerationFormProps) {
           <div className="rounded-xl border border-line bg-surface p-4">
             <div className="flex items-center justify-between mb-4">
               <span className="font-mono text-[10px] uppercase tracking-wider text-faint">
-                Credits Required
+                Pricing
               </span>
-              <span className="font-display text-sm font-bold text-foreground">
-                {creditCost} cr
-              </span>
+              {pricingLoading ? (
+                <span className="text-xs text-faint animate-pulse">Calculating…</span>
+              ) : (
+                <span className="text-xs font-medium text-accent">
+                  {pricing?.status === "CONFIGURED"
+                    ? "Configured"
+                    : "Not Configured"}
+                </span>
+              )}
             </div>
 
-            {creditCost > 0 &&
-              balance !== null &&
-              balance < creditCost && (
+            {pricingLoading ? (
+              <div className="h-8 flex items-center justify-center text-xs text-muted">
+                Calculating cost…
+              </div>
+            ) : pricing?.status === "CONFIGURED" ? (
+              <div className="space-y-2">
+                <div className="flex justify-between text-sm">
+                  <span className="text-muted">Provider Cost</span>
+                  <span className="text-foreground font-medium">
+                    {(pricing?.providerCostMicros ?? 0  / 1_000_000).toFixed(2)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-sm">
+                  <span className="text-muted">Markup</span>
+                  <span className="text-foreground font-medium">
+                    {pricing.markupPercent}%
+                  </span>
+                </div>
+                <div className="flex justify-between text-sm">
+                  <span className="text-muted">Customer Price</span>
+                  <span className="text-foreground font-medium">
+                    {(pricing?.customerPriceMicros ?? 0 / 1_000_000).toFixed(2)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-sm text-accent">
+                  <span className="font-medium">Credits Required</span>
+                  <span className="font-bold">
+                    {pricing.creditsPerGeneration} cr
+                  </span>
+                </div>
+                <div className="text-xs text-muted">
+                  Conversion: {pricing.creditConversion} credits = $1
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-center py-8 text-xs text-muted text-center">
+                Pricing not configured for this template
+              </div>
+            )}
+          </div>
+
+          {pricing?.status === "CONFIGURED" &&
+            balance !== null &&
+            balance < creditCost && (
               <p className="text-xs text-red-400 mt-1 text-center">
                 Insufficient credits ({balance} available, {creditCost} required)
               </p>
@@ -428,6 +516,6 @@ export function GenerationForm({ template, onClose }: GenerationFormProps) {
           </div>
         </div>
       </div>
-    </div>
+
   )
 }
