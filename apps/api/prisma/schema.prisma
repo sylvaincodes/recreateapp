@@ -48,25 +48,92 @@ model Model {
 
   templates     TemplateVersion[]
   prices        ModelPrice[]
+  markupOverrides ModelMarkupOverride[]
   generations   Generation[]
 
   @@unique([providerKey, modelId])
 }
 
 // ============================================================================
-// ModelPrice — versioned per-second pricing by resolution/audio (append-only)
+// ModelPricingType — how a model's price is billed
+// ============================================================================
+enum ModelPricingType {
+  PER_SECOND
+  PER_VIDEO
+  PER_MEGAPIXEL
+  PER_1K_TOKENS
+  CUSTOM
+}
+
+// ============================================================================
+// ModelBillingBasis — whether input, output, or both are billed
+// ============================================================================
+enum ModelBillingBasis {
+  OUTPUT
+  INPUT
+  INPUT_AND_OUTPUT
+}
+
+// ============================================================================
+// ModelPrice — versioned, dimensioned provider pricing (append-only)
 // ============================================================================
 model ModelPrice {
-  id            String   @id @default(uuid())
-  modelId       String
-  model         Model    @relation(fields: [modelId], references: [id], onDelete: Cascade)
-  effectiveFrom DateTime
-  resolution    String
-  audio         Boolean  @default(false)
-  pricePerMicros Int
-  createdAt     DateTime @default(now())
+  id                  String            @id @default(uuid())
+  modelId             String
+  model               Model             @relation(fields: [modelId], references: [id], onDelete: Cascade)
 
-  @@unique([modelId, resolution, audio, effectiveFrom])
+  pricingType         ModelPricingType
+  billingBasis        ModelBillingBasis @default(OUTPUT)
+
+  resolution          String?
+  audio               Boolean?
+
+  // Price in micro-USD (1 USD = 1,000,000). One billing unit per pricingType.
+  pricePerUnitMicros  Int
+
+  // Optional model-specific pricing configuration (type-specific, never executed)
+  pricingConfig       Json?
+
+  variantKey          String            @default("default")
+  effectiveFrom       DateTime
+  effectiveTo         DateTime?
+
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  @@unique([modelId, variantKey, effectiveFrom])
+  @@index([modelId, effectiveFrom])
+}
+
+// ============================================================================
+// PlatformPricingSettings — versioned platform credit economy (append-only)
+// ============================================================================
+model PlatformPricingSettings {
+  id                String   @id @default(uuid())
+  creditsPerUsd     Int      @default(100)
+  defaultMarkupPercent Int   @default(30)
+  effectiveFrom     DateTime
+  effectiveTo       DateTime?
+  createdBy         String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+// ============================================================================
+// ModelMarkupOverride — optional model-specific markup overrides (append-only)
+// ============================================================================
+model ModelMarkupOverride {
+  id              String   @id @default(uuid())
+  modelId         String
+  model           Model    @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  markupPercent   Int
+  effectiveFrom   DateTime
+  effectiveTo     DateTime?
+  createdBy       String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([modelId, effectiveFrom])
 }
 
 // ============================================================================
@@ -245,6 +312,11 @@ model Generation {
   providerRequestId String?   @unique
   creditsReserved Int    @default(0)
   creditsSpent    Int    @default(0)
+  providerCostMicros Int   @default(0)
+  customerPriceMicros Int   @default(0)
+  creditsPerUsd   Int    @default(100)
+  markupPercent   Int    @default(30)
+  pricingSnapshot Json?
   inputValuesJson Json?
   outputAssetId  String?
   outputAsset    Asset?   @relation(fields: [outputAssetId], references: [id], onDelete: SetNull)

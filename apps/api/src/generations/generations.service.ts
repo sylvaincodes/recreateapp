@@ -9,13 +9,16 @@ import {
 import { GenerationStatus, Prisma, TemplateMapsTo } from "@prisma/client";
 import {
   compilePrompt,
-  resolveCreditCost,
+  resolvePricingSnapshot,
   validateTemplateBindings,
   type ModelCapabilities,
+  type PricingSnapshot,
 } from "@repo/shared";
 import { AuditLogsService } from "../audit-logs/audit-logs.service.js";
 import { CreditsService } from "../credits/credits.service.js";
+import { MarkupOverridesService } from "../markup-overrides/markup-overrides.service.js";
 import { ModelsService } from "../models/models.service.js";
+import { PricingSettingsService } from "../pricing-settings/pricing-settings.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { StorageService } from "../storage/storage.service.js";
 
@@ -33,6 +36,8 @@ export class GenerationsService {
     private readonly storage: StorageService,
     private readonly auditLogs: AuditLogsService,
     private readonly models: ModelsService,
+    private readonly pricingSettings: PricingSettingsService,
+    private readonly markupOverrides: MarkupOverridesService,
   ) {
     fal.config({ credentials: process.env.FAL_KEY });
     void this.recoverStuckGenerations();
@@ -124,38 +129,49 @@ export class GenerationsService {
       });
     }
 
-    // Calculate credit cost via the centralized resolver
-    const costResult = resolveCreditCost({
+    // Fetch platform pricing settings and model-specific markup override
+    const [platformSettings, modelMarkupOverride] = await Promise.all([
+      this.pricingSettings.getCurrent(),
+      this.markupOverrides.getForModel(version.modelId),
+    ]);
+
+    // Resolve the complete pricing snapshot
+    const pricingSnapshot = resolvePricingSnapshot({
+      modelId: version.modelId,
       accessLevel: version.accessLevel,
       prices: Array.isArray((version.model as any)?.prices)
         ? (version.model as any).prices
         : [],
+      platformSettings,
+      modelMarkupOverride,
       now: new Date(),
-      resolution: version.resolution,
-      audio: false,
+      resolution: version.resolution ?? undefined,
+      audio: undefined,
       durationSeconds: version.durationSec,
       creditCostOverride: version.creditCostOverride,
     });
 
-    if (costResult.source === "missing_price") {
+    if (pricingSnapshot.providerCostMicros === 0 && pricingSnapshot.creditsCharged === 0 && version.accessLevel !== "FREE") {
       throw new BadRequestException(
         `Pricing is not configured for model "${model.displayName}". Add a model price before generating, or contact an administrator.`,
       );
     }
 
-    const creditCost = costResult.credits;
+    const providerCostMicros = pricingSnapshot.providerCostMicros;
+    const customerPriceMicros = pricingSnapshot.customerPriceMicros;
+    const creditsCharged = pricingSnapshot.creditsCharged;
 
     // Reserve credits atomically (skip for zero-cost generations)
-    if (creditCost > 0) {
+    if (creditsCharged > 0) {
       await this.credits.reserveCredits({
         userId,
-        amount: creditCost,
+        amount: creditsCharged,
         reason: `Generation reservation for template ${template.slug}`,
         referenceType: "Generation",
       });
     }
 
-    // Create generation record
+    // Create generation record with full pricing snapshot
     const generation = await this.prisma.generation.create({
       data: {
         userId,
@@ -164,8 +180,19 @@ export class GenerationsService {
         modelId: version.modelId,
         status: GenerationStatus.QUEUED,
         providerKey: model.providerKey,
-        creditsReserved: creditCost,
+        creditsReserved: creditsCharged,
         creditsSpent: 0,
+        providerCostMicros,
+        customerPriceMicros,
+        creditsPerUsd: pricingSnapshot.creditsPerUsd,
+        markupPercent: pricingSnapshot.markupPercent,
+        pricingSnapshot: {
+          ...pricingSnapshot,
+          templateId,
+          templateVersionId: version.id,
+          userId,
+          generatedAt: new Date().toISOString(),
+        },
         inputValuesJson: inputValues,
         idempotencyKey,
       },
@@ -179,7 +206,7 @@ export class GenerationsService {
       "Generation",
       generation.id,
       undefined,
-      { templateId, versionId: version.id, creditCost },
+      { templateId, versionId: version.id, creditsCharged },
     );
 
     // Trigger async processing (fire-and-forget)

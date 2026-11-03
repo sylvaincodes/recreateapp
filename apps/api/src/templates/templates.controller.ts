@@ -14,21 +14,32 @@ import { ApiOperation } from "@nestjs/swagger";
 import {
   createTemplateSchema,
   publishTemplateSchema,
+  pricingPreviewRequestSchema,
   updateTemplateSchema,
   type CreateTemplateInput,
+  type PricingPreviewRequest,
   type PublishTemplateInput,
   type UpdateTemplateInput,
 } from "@repo/shared";
 import { AuthGuard } from "../auth/auth.guard.js";
 import { Roles, RolesGuard } from "../auth/roles.guard.js";
 import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
+import { MarkupOverridesService } from "../markup-overrides/markup-overrides.service.js";
+import { PricingSettingsService } from "../pricing-settings/pricing-settings.service.js";
+import { PrismaService } from "../prisma/prisma.service.js";
 import { TemplatesService } from "./templates.service.js";
+import { resolvePricingSnapshot } from "@repo/shared";
 
 @Controller("admin/templates")
 @UseGuards(AuthGuard, RolesGuard)
 @Roles("ADMIN", "TEMPLATE_EDITOR")
 export class TemplatesController {
-  constructor(private readonly templatesService: TemplatesService) {}
+  constructor(
+    private readonly templatesService: TemplatesService,
+    private readonly pricingSettings: PricingSettingsService,
+    private readonly markupOverrides: MarkupOverridesService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: "List all templates" })
@@ -90,5 +101,64 @@ export class TemplatesController {
     @Request() req: { profile: { authUserId: string } },
   ) {
     return this.templatesService.createNewVersion(id, req.profile.authUserId);
+  }
+
+  @Post("pricing-preview")
+  @ApiOperation({ summary: "Preview pricing for a template generation" })
+  async pricingPreview(
+    @Body(new ZodValidationPipe(pricingPreviewRequestSchema)) dto: PricingPreviewRequest,
+  ) {
+    const { modelId, accessLevel, settings } = dto;
+
+    const [platformSettings, modelMarkupOverride, model] = await Promise.all([
+      this.pricingSettings.getCurrent(),
+      this.markupOverrides.getForModel(modelId),
+      this.prisma.model.findUnique({ where: { id: modelId }, include: { prices: true } }),
+    ]);
+
+    if (!model) {
+      return {
+        status: "PRICING_NOT_CONFIGURED",
+        error: `Model ${modelId} not found`,
+      };
+    }
+
+    const prices = Array.isArray((model as any)?.prices) ? (model as any).prices : [];
+
+    const snapshot = resolvePricingSnapshot({
+      modelId,
+      accessLevel,
+      prices,
+      platformSettings,
+      modelMarkupOverride,
+      now: new Date(),
+      resolution: settings.resolution ?? undefined,
+      audio: settings.audio ?? undefined,
+      durationSeconds: settings.duration,
+      creditCostOverride: undefined,
+    });
+
+    if (snapshot.providerCostMicros === 0 && snapshot.creditsCharged === 0 && accessLevel !== "FREE") {
+      return {
+        status: "PRICING_NOT_CONFIGURED",
+        error: `Pricing is not configured for model ${model.displayName}`,
+      };
+    }
+
+    const providerCostUsd = snapshot.providerCostMicros / 1_000_000;
+    const customerPriceUsd = snapshot.customerPriceMicros / 1_000_000;
+
+    return {
+      status: "CONFIGURED",
+      pricingType: snapshot.pricingType,
+      providerCostMicros: snapshot.providerCostMicros,
+      providerCostUsd: Math.round(providerCostUsd * 100000) / 100000,
+      markupPercent: snapshot.markupPercent,
+      customerPriceUsd: Math.round(customerPriceUsd * 100000) / 100000,
+      creditsPerGeneration: snapshot.creditsCharged,
+      creditConversion: snapshot.creditsPerUsd,
+      matchedPriceId: snapshot.matchedPriceId,
+      matchedPriceVariantKey: snapshot.matchedPriceVariantKey,
+    };
   }
 }

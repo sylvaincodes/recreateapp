@@ -51,7 +51,7 @@ export class GenerationsController {
     @Query("limit") limit?: string,
     @Query("cursor") cursor?: string,
   ) {
-    return this.generations.getUserGenerations(req.profile.id, {
+    return this.generations.getUserGenerations(req.profile.authUserId, {
       status,
       limit: limit ? parseInt(limit, 10) : 20,
       cursor,
@@ -64,7 +64,7 @@ export class GenerationsController {
     @Request() req: { profile: { authUserId: string } },
     @Param("id", new ParseUUIDPipe()) id: string,
   ) {
-    return this.generations.getGeneration(id, req.profile.id);
+    return this.generations.getGeneration(id, req.profile.authUserId);
   }
 }
 

@@ -5,10 +5,15 @@ import type {
   AdminUser,
   Asset,
   Category,
+  CreatePriceInput,
   CreateProviderModelInput,
   CreateTemplateInput,
   GenerateVideoRequestDto,
+  ModelPrice,
+  PricingPreviewRequest,
+  PricingPreviewResponse,
   ProviderModel,
+  UpdatePriceInput,
   UpdateProviderModelInput,
   UpdateTemplateInput,
   UploadCompleteInput,
@@ -245,7 +250,7 @@ export const api = {
   },
   admin: {
     stats: () => apiRequestWithCache<AdminStats>("/admin/stats"),
-    templates: {
+      templates: {
       getAll: () => apiRequestWithCache<AdminTemplate[]>("/admin/templates"),
       getById: (id: string) =>
         apiRequestWithCache<AdminTemplate>(`/admin/templates/${id}`),
@@ -268,6 +273,11 @@ export const api = {
         apiRequestWithCache<AdminTemplate>(`/admin/templates/${id}/versions`, {
           method: "POST",
         }),
+      publishDraft: (id: string) =>
+        apiRequestWithCache<{ ok: boolean }>(`/admin/templates/${id}/publish`, {
+          method: "POST",
+          body: JSON.stringify({}),
+        }),
       unpublish: (id: string) =>
         apiRequestWithCache<{ ok: boolean }>(`/admin/templates/${id}/unpublish`, {
           method: "POST",
@@ -276,6 +286,14 @@ export const api = {
         apiRequestWithCache<{ ok: boolean }>(`/admin/templates/${id}`, {
           method: "DELETE",
         }),
+      pricingPreview: (data: PricingPreviewRequest) =>
+        apiRequestWithCache<PricingPreviewResponse>(
+          "/admin/templates/pricing-preview",
+          {
+            method: "POST",
+            body: JSON.stringify(data),
+          },
+        ),
     },
     models: {
       getAll: (params?: { status?: string; mode?: string }) => {
@@ -296,6 +314,26 @@ export const api = {
         apiRequestWithCache<ProviderModel>(`/admin/models/${id}`, {
           method: "PATCH",
           body: JSON.stringify(data),
+        }),
+    },
+    prices: {
+      getAll: () =>
+        apiRequestWithCache<ModelPrice[]>("/admin/prices"),
+      getById: (id: string) =>
+        apiRequestWithCache<ModelPrice>(`/admin/prices/${id}`),
+      create: (data: CreatePriceInput) =>
+        apiRequestWithCache<ModelPrice>("/admin/prices", {
+          method: "POST",
+          body: JSON.stringify(data),
+        }),
+      update: (id: string, data: UpdatePriceInput) =>
+        apiRequestWithCache<ModelPrice>(`/admin/prices/${id}`, {
+          method: "PUT",
+          body: JSON.stringify(data),
+        }),
+      delete: (id: string) =>
+        apiRequestWithCache<{ ok: boolean }>(`/admin/prices/${id}`, {
+          method: "DELETE",
         }),
     },
     uploads: {

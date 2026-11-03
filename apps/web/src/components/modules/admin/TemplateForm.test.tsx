@@ -82,10 +82,9 @@ describe("TemplateForm", () => {
 
     await screen.findByRole("option", { name: /Test Model/ })
     await user.click(screen.getByRole("button", { name: "Create Template" }))
-
-    expect(
-      await screen.findByText(/Fix 2 fields before saving/),
-    ).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByText(/Fix 2 fields before saving/)).toBeInTheDocument()
+    })
     expect(create).not.toHaveBeenCalled()
   })
 

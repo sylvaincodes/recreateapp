@@ -106,20 +106,80 @@ export type UpdateModelInput = z.infer<typeof updateModelSchema>;
 export const createPriceSchema = z.object({
   modelId: z.string().uuid("Invalid model ID format"),
   effectiveFrom: z.string().datetime("Invalid date format"),
-  resolution: z.string().min(1, "Resolution is required"),
+  pricingType: z.enum(["PER_SECOND", "PER_VIDEO", "PER_MEGAPIXEL", "PER_1K_TOKENS", "CUSTOM"]).default("PER_SECOND"),
+  billingBasis: z.enum(["OUTPUT", "INPUT", "INPUT_AND_OUTPUT"]).default("OUTPUT"),
+  resolution: z.string().min(1, "Resolution is required").optional(),
   audio: z.boolean().default(false),
-  pricePerMicros: z.number().int().nonnegative("Price per micros must be non-negative"),
+  pricePerUnitMicros: z.number().int().nonnegative("Price per unit micros must be non-negative"),
+  pricingConfig: z.record(z.string(), z.any()).optional(),
+  variantKey: z.string().min(1, "Variant key is required").default("default"),
+  effectiveTo: z.string().datetime("Invalid date format").optional(),
 });
 
 export const updatePriceSchema = z.object({
   effectiveFrom: z.string().datetime("Invalid date format").optional(),
+  pricingType: z.enum(["PER_SECOND", "PER_VIDEO", "PER_MEGAPIXEL", "PER_1K_TOKENS", "CUSTOM"]).optional(),
+  billingBasis: z.enum(["OUTPUT", "INPUT", "INPUT_AND_OUTPUT"]).optional(),
   resolution: z.string().min(1, "Resolution is required").optional(),
   audio: z.boolean().optional(),
-  pricePerMicros: z.number().int().nonnegative("Price per micros must be non-negative").optional(),
+  pricePerUnitMicros: z.number().int().nonnegative("Price per unit micros must be non-negative").optional(),
+  pricingConfig: z.record(z.string(), z.any()).optional(),
+  variantKey: z.string().min(1, "Variant key is required").optional(),
+  effectiveTo: z.string().datetime("Invalid date format").optional(),
 });
 
 export type CreatePriceInput = z.infer<typeof createPriceSchema>;
 export type UpdatePriceInput = z.infer<typeof updatePriceSchema>;
+
+export const createPricingSettingsSchema = z.object({
+  creditsPerUsd: z.number().int().positive("Credits per USD must be positive").default(100),
+  defaultMarkupPercent: z.number().int().min(0).max(1000).default(30),
+  effectiveFrom: z.string().datetime("Invalid date format"),
+  effectiveTo: z.string().datetime("Invalid date format").optional(),
+  createdBy: z.string().uuid("Invalid createdBy format"),
+});
+
+export const updatePricingSettingsSchema = z.object({
+  creditsPerUsd: z.number().int().positive("Credits per USD must be positive").optional(),
+  defaultMarkupPercent: z.number().int().min(0).max(1000).optional(),
+  effectiveFrom: z.string().datetime("Invalid date format").optional(),
+  effectiveTo: z.string().datetime("Invalid date format").optional(),
+  createdBy: z.string().uuid("Invalid createdBy format").optional(),
+});
+
+export type CreatePricingSettingsInput = z.infer<typeof createPricingSettingsSchema>;
+export type UpdatePricingSettingsInput = z.infer<typeof updatePricingSettingsSchema>;
+
+export const createMarkupOverrideSchema = z.object({
+  modelId: z.string().uuid("Invalid model ID format"),
+  markupPercent: z.number().int().min(0).max(1000),
+  effectiveFrom: z.string().datetime("Invalid date format"),
+  effectiveTo: z.string().datetime("Invalid date format").optional(),
+  createdBy: z.string().uuid("Invalid createdBy format"),
+});
+
+export const updateMarkupOverrideSchema = z.object({
+  markupPercent: z.number().int().min(0).max(1000).optional(),
+  effectiveFrom: z.string().datetime("Invalid date format").optional(),
+  effectiveTo: z.string().datetime("Invalid date format").optional(),
+  createdBy: z.string().uuid("Invalid createdBy format").optional(),
+});
+
+export type CreateMarkupOverrideInput = z.infer<typeof createMarkupOverrideSchema>;
+export type UpdateMarkupOverrideInput = z.infer<typeof updateMarkupOverrideSchema>;
+
+export const pricingPreviewRequestSchema = z.object({
+  modelId: z.string().uuid("Invalid model ID format"),
+  accessLevel: z.enum(["FREE", "PAID"]),
+  settings: z.object({
+    duration: z.number().int().positive("Duration must be positive"),
+    resolution: z.string().optional(),
+    audio: z.boolean().optional(),
+    aspectRatio: z.string().optional(),
+  }),
+});
+
+export type PricingPreviewRequest = z.infer<typeof pricingPreviewRequestSchema>;
 
 // ============================================================================
 // Category schemas
@@ -340,14 +400,81 @@ export type UpdateProviderModelInput = Partial<CreateProviderModelInput>;
 
 export type ProviderModelResponse = ProviderModel;
 
+export type ModelPricingType = "PER_SECOND" | "PER_VIDEO" | "PER_MEGAPIXEL" | "PER_1K_TOKENS" | "CUSTOM";
+export type ModelBillingBasis = "OUTPUT" | "INPUT" | "INPUT_AND_OUTPUT";
+
 export interface ModelPrice {
   id: string;
   modelId: string;
+  pricingType: ModelPricingType;
+  billingBasis: ModelBillingBasis;
+  resolution?: string | null;
+  audio?: boolean | null;
+  pricePerUnitMicros: number;
+  pricingConfig?: Record<string, any> | null;
+  variantKey: string;
   effectiveFrom: string | Date;
-  resolution: string;
-  audio: boolean;
-  pricePerMicros: number;
+  effectiveTo?: string | Date | null;
   createdAt: string | Date;
+  updatedAt: string | Date;
+}
+
+export interface PlatformPricingSettings {
+  id: string;
+  creditsPerUsd: number;
+  defaultMarkupPercent: number;
+  effectiveFrom: string | Date;
+  effectiveTo?: string | Date | null;
+  createdBy: string;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+}
+
+export interface ModelMarkupOverride {
+  id: string;
+  modelId: string;
+  markupPercent: number;
+  effectiveFrom: string | Date;
+  effectiveTo?: string | Date | null;
+  createdBy: string;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+}
+
+export interface PricingSnapshot {
+  modelId: string;
+  matchedPriceId: string | null;
+  matchedPriceVariantKey: string | null;
+  pricingType: ModelPricingType;
+  billingBasis: ModelBillingBasis;
+  billableUnits: number;
+  resolution?: string | null;
+  durationSeconds: number;
+  audio?: boolean | null;
+  providerCostMicros: number;
+  markupPercent: number;
+  customerPriceMicros: number;
+  creditsPerUsd: number;
+  creditsCharged: number;
+  accessLevel: AccessLevel;
+  pricingSettingsVersionId: string | null;
+  markupSource: "global" | "model-specific" | null;
+  advancedOverrideApplied: boolean;
+  overrideReason?: string | null;
+}
+
+export interface PricingPreviewResponse {
+  status: "CONFIGURED" | "PRICING_NOT_CONFIGURED";
+  pricingType?: ModelPricingType;
+  providerCostMicros?: number;
+  providerCostUsd?: number;
+  markupPercent?: number;
+  customerPriceUsd?: number;
+  creditsPerGeneration?: number;
+  creditConversion?: number;
+  matchedPriceId?: string | null;
+  matchedPriceVariantKey?: string | null;
+  error?: string;
 }
 
 export interface CreditTier {

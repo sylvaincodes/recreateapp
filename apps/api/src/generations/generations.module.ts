@@ -8,11 +8,13 @@ import { ModelsModule } from "../models/models.module.js";
 import { GenerationsController } from "./generations.controller.js";
 import { AdminGenerationsController } from "./generations.controller.js";
 import { GenerationsService } from "./generations.service.js";
+import { PricingSettingsModule } from "../pricing-settings/pricing-settings.module.js";
+import { MarkupOverridesModule } from "../markup-overrides/markup-overrides.module.js";
 
 @Module({
-  imports: [PrismaModule, AuthModule, CreditsModule, StorageModule, AuditLogsModule, ModelsModule],
+  imports: [PrismaModule, AuthModule, CreditsModule, StorageModule, AuditLogsModule, ModelsModule, PricingSettingsModule, MarkupOverridesModule],
   providers: [GenerationsService],
   controllers: [GenerationsController, AdminGenerationsController],
   exports: [GenerationsService],
 })
-export class GenerationsModule {}
+export class GenerationsModule { }

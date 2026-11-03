@@ -1,12 +1,17 @@
 "use client"
 
 import { useEffect, useState, type FormEvent } from "react"
-import { Pencil, Plus, RefreshCw, X } from "lucide-react"
+import { Pencil, Plus, RefreshCw, X, Trash2, Clock } from "lucide-react"
 import type {
+  CreatePriceInput,
   CreateProviderModelInput,
   ModelCapabilities,
+  ModelPrice,
+  ModelPricingType,
+  ModelBillingBasis,
   ProviderModel,
   TemplateMode,
+  UpdatePriceInput,
 } from "@repo/shared"
 import { ApiError, api } from "@/lib/api"
 
@@ -34,6 +39,44 @@ interface ModelFormState {
   extraParams: string
   docsUrl: string
   notes: string
+}
+
+interface PriceFormState {
+  pricingType: ModelPricingType
+  billingBasis: ModelBillingBasis
+  resolution: string
+  audio: boolean
+  priceUsd: string
+  pricingConfig: string
+  variantKey: string
+  effectiveFrom: string
+  effectiveTo: string
+}
+
+const EMPTY_PRICE_FORM: PriceFormState = {
+  pricingType: "PER_SECOND",
+  billingBasis: "OUTPUT",
+  resolution: "",
+  audio: false,
+  priceUsd: "",
+  pricingConfig: "",
+  variantKey: "default",
+  effectiveFrom: "",
+  effectiveTo: "",
+}
+
+const MICROS_PER_USD = 1_000_000
+
+function usdToMicros(usd: string): number {
+  return Math.round(parseFloat(usd) * MICROS_PER_USD)
+}
+
+function microsToUsd(micros: number): string {
+  return (micros / MICROS_PER_USD).toFixed(4)
+}
+
+function formatUsd(micros: number): string {
+  return `$${(micros / MICROS_PER_USD).toFixed(4)}`
 }
 
 const EMPTY_FORM: ModelFormState = {
@@ -123,6 +166,20 @@ export function ModelsManager() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [form, setForm] = useState<ModelFormState>(EMPTY_FORM)
 
+  // Pricing state
+  const [prices, setPrices] = useState<ModelPrice[]>([])
+  const [pricesLoading, setPricesLoading] = useState(false)
+  const [priceSaving, setPriceSaving] = useState(false)
+  const [priceError, setPriceError] = useState<string | null>(null)
+  const [priceFormError, setPriceFormError] = useState<string | null>(null)
+  const [showPriceForm, setShowPriceForm] = useState(false)
+  const [editingPriceId, setEditingPriceId] = useState<string | null>(null)
+  const [priceModelId, setPriceModelId] = useState<string | null>(null)
+  const [priceForm, setPriceForm] = useState<PriceFormState>(EMPTY_PRICE_FORM)
+
+  const selectedModelName =
+    priceModelId && models.find((m) => m.id === priceModelId)?.displayName
+
   const loadModels = async () => {
     setLoading(true)
     setError(null)
@@ -132,9 +189,129 @@ export function ModelsManager() {
       setError(
         err instanceof ApiError ? err.message : "Could not load provider models.",
       )
-    } finally {
+    }     finally {
       setLoading(false)
     }
+  }
+
+  const loadPricing = async (modelId: string) => {
+    setPricesLoading(true)
+    setPriceError(null)
+    try {
+      const all = await api.admin.prices.getAll()
+      setPrices(all.filter((p) => p.modelId === modelId))
+      setPriceModelId(modelId)
+    } catch (err) {
+      setPriceError(
+        err instanceof ApiError ? err.message : "Could not load pricing.",
+      )
+    } finally {
+      setPricesLoading(false)
+    }
+  }
+
+  const openPricing = (model: ProviderModel) => {
+    setPriceModelId(model.id)
+    setEditingPriceId(null)
+    setPriceForm(EMPTY_PRICE_FORM)
+    setPriceFormError(null)
+    setShowPriceForm(true)
+    void loadPricing(model.id)
+  }
+
+  const closePricing = () => {
+    setShowPriceForm(false)
+    setEditingPriceId(null)
+    setPriceModelId(null)
+    setPriceForm(EMPTY_PRICE_FORM)
+    setPriceFormError(null)
+  }
+
+  const handlePriceSubmit = async (event: FormEvent) => {
+    event.preventDefault()
+    setPriceSaving(true)
+    setPriceFormError(null)
+
+    if (!priceModelId) return
+
+    try {
+      const effectiveFrom = priceForm.effectiveFrom || new Date().toISOString()
+      const effectiveTo = priceForm.effectiveTo || undefined
+
+      const pricingConfigObj =
+        priceForm.pricingConfig.trim()
+          ? JSON.parse(priceForm.pricingConfig)
+          : null
+
+      const dto: CreatePriceInput = {
+        modelId: priceModelId,
+        pricingType: priceForm.pricingType,
+        billingBasis: priceForm.billingBasis,
+        pricePerUnitMicros: usdToMicros(priceForm.priceUsd),
+        variantKey: priceForm.variantKey || "default",
+        effectiveFrom,
+        resolution: priceForm.resolution || undefined,
+        audio: priceForm.audio,
+        pricingConfig: pricingConfigObj,
+        ...(effectiveTo ? { effectiveTo } : {}),
+      }
+
+      if (editingPriceId) {
+        await api.admin.prices.update(editingPriceId, dto as UpdatePriceInput)
+      } else {
+        await api.admin.prices.create(dto)
+      }
+
+      closePricing()
+      await loadPricing(priceModelId)
+    } catch (err) {
+      setPriceFormError(
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Could not save pricing.",
+      )
+    } finally {
+      setPriceSaving(false)
+    }
+  }
+
+  const deletePrice = async (id: string) => {
+    if (!confirm("Delete this pricing variant? Prices are append-only.")) return
+    try {
+      await api.admin.prices.delete(id)
+      await loadPricing(priceModelId!)
+    } catch (err) {
+      setPriceError(
+        err instanceof ApiError ? err.message : "Could not delete pricing.",
+      )
+    }
+  }
+
+  const openEditPrice = (price: ModelPrice) => {
+    setEditingPriceId(price.id)
+    setPriceForm({
+      pricingType: price.pricingType as ModelPricingType,
+      billingBasis: price.billingBasis as ModelBillingBasis,
+      resolution: price.resolution ?? "",
+      audio: price.audio ?? false,
+      priceUsd: microsToUsd(price.pricePerUnitMicros),
+      pricingConfig: JSON.stringify(price.pricingConfig ?? {}),
+      variantKey: price.variantKey,
+      effectiveFrom:
+        typeof price.effectiveFrom === "string"
+          ? price.effectiveFrom
+          : price.effectiveFrom.toISOString(),
+      effectiveTo:
+        typeof price.effectiveTo === "string"
+          ? price.effectiveTo
+          : price.effectiveTo
+            ? price.effectiveTo.toISOString()
+            : "",
+    })
+    setPriceFormError(null)
+    setShowPriceForm(true)
   }
 
   useEffect(() => {
@@ -706,6 +883,7 @@ export function ModelsManager() {
                   <th className="px-5 py-3">Video field</th>
                   <th className="px-5 py-3">Options</th>
                   <th className="px-5 py-3">Status</th>
+                  <th className="px-5 py-3">Pricing</th>
                   <th className="px-5 py-3 text-right">Actions</th>
                 </tr>
               </thead>
@@ -715,6 +893,11 @@ export function ModelsManager() {
                   const aspectRatios = capabilities.aspectRatios ?? []
                   const resolutions = capabilities.resolutions ?? []
                   const durations = capabilities.durations ?? []
+                  const modelPrices = prices.filter((p) => p.modelId === model.id)
+                  const hasPricing = modelPrices.length > 0
+                  const pricingBadgeClass = hasPricing
+                    ? "border-accent/30 bg-accent/10 text-accent"
+                    : "border-line bg-surface-2 text-faint"
                   return (
                     <tr
                       key={model.id}
@@ -766,6 +949,11 @@ export function ModelsManager() {
                           {model.isActive ? "ACTIVE" : "INACTIVE"}
                         </button>
                       </td>
+                      <td className="px-5 py-4">
+                        <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider transition-colors ${pricingBadgeClass}`}>
+                          {modelPrices.length} variant(s)
+                        </span>
+                      </td>
                       <td className="px-5 py-4 text-right">
                         <button
                           onClick={() => openEdit(model)}
@@ -773,6 +961,13 @@ export function ModelsManager() {
                         >
                           <Pencil className="h-3 w-3" />
                           Edit
+                        </button>
+                        <button
+                          onClick={() => openPricing(model)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-accent/40 px-3 py-1.5 text-xs font-medium text-accent transition-colors hover:border-accent hover:text-black"
+                        >
+                          <Clock className="h-3 w-3" />
+                          Pricing
                         </button>
                       </td>
                     </tr>
@@ -783,6 +978,337 @@ export function ModelsManager() {
           </div>
         )}
       </div>
+
+      {/* Pricing warning for active models without pricing */}
+      {models.length > 0 && (
+        <div className="mt-6 overflow-hidden rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3">
+          <p className="font-mono text-xs font-semibold uppercase tracking-wider text-red-400">
+            Pricing warnings
+          </p>
+          <ul className="mt-1 space-y-1 text-sm text-red-300">
+            {models
+              .filter((m) => m.isActive)
+              .filter(
+                (m) =>
+                  !prices.some((p) => p.modelId === m.id && p.billingBasis),
+              )
+              .map((m) => (
+                <li key={m.id}>
+                  Active model <strong>{m.displayName}</strong> has no pricing
+                  configuration. Generations will fail until a price is set.
+                </li>
+              ))}
+          </ul>
+        </div>
+      )}
+
+      {/* Pricing variants table */}
+      {priceModelId && (
+        <div className="mt-6 overflow-hidden rounded-2xl border border-line bg-surface">
+          <div className="flex items-center justify-between border-b border-line px-5 py-4">
+            <div>
+              <h2 className="font-display text-xl font-semibold text-foreground">
+                Pricing Variants
+              </h2>
+              <p className="mt-1 text-xs text-muted">
+                Manage pricing for{selectedModelName}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={closePricing}
+                className="rounded-full p-2 text-muted transition-colors hover:text-foreground"
+                aria-label="Close pricing"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {priceError && (
+            <div className="px-5 py-3 text-sm text-red-400">{priceError}</div>
+          )}
+
+          {pricesLoading ? (
+            <p className="px-5 py-10 text-sm text-muted">Loading pricing...</p>
+          ) : prices.length === 0 ? (
+            <div className="px-5 py-12 text-center">
+              <p className="font-display text-base font-semibold text-foreground">
+                No pricing variants yet
+              </p>
+              <p className="mt-1 text-sm text-muted">
+                Add a pricing variant to enable generations for this model.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-line text-left">
+                <thead className="bg-surface-2/60 font-mono text-[11px] uppercase tracking-wider text-muted">
+                  <tr>
+                    <th className="px-5 py-3">Type</th>
+                    <th className="px-5 py-3">Basis</th>
+                    <th className="px-5 py-3">Resolution</th>
+                    <th className="px-5 py-3">Audio</th>
+                    <th className="px-5 py-3">Price / unit</th>
+                    <th className="px-5 py-3">Variant</th>
+                    <th className="px-5 py-3">Effective</th>
+                    <th className="px-5 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line text-sm">
+                  {prices.map((price) => (
+                    <tr key={price.id} className="transition-colors hover:bg-surface-2/40">
+                      <td className="px-5 py-4 font-mono text-xs text-muted">
+                        {price.pricingType}
+                      </td>
+                      <td className="px-5 py-4 font-mono text-xs text-muted">
+                        {price.billingBasis}
+                      </td>
+                      <td className="px-5 py-4 font-mono text-xs text-muted">
+                        {price.resolution ?? "any"}
+                      </td>
+                      <td className="px-5 py-4 font-mono text-xs text-muted">
+                        {price.audio === true ? "On" : price.audio === false ? "Off" : "any"}
+                      </td>
+                      <td className="px-5 py-4 font-mono text-xs text-foreground">
+                        {formatUsd(price.pricePerUnitMicros)}
+                      </td>
+                      <td className="px-5 py-4 font-mono text-xs text-muted">
+                        {price.variantKey}
+                      </td>
+                      <td className="px-5 py-4 font-mono text-xs text-muted">
+                        {new Date(price.effectiveFrom).toLocaleDateString()}
+                        {price.effectiveTo ? ` → ${new Date(price.effectiveTo).toLocaleDateString()}` : ""}
+                      </td>
+                      <td className="px-5 py-4 text-right">
+                        <button
+                          onClick={() => openEditPrice(price)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:border-line-strong hover:text-foreground"
+                        >
+                          <Pencil className="h-3 w-3" />
+                          Edit
+                        </button>
+                        <button
+                          onClick={() => deletePrice(price.id)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong px-3 py-1.5 text-xs font-medium text-red-400 transition-colors hover:border-red-400/30 hover:text-red-400"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Delete
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="border-t border-line bg-surface/50 p-4">
+            <button
+              onClick={() => {
+                setEditingPriceId(null)
+                setPriceForm(EMPTY_PRICE_FORM)
+                setPriceFormError(null)
+                setShowPriceForm(true)
+              }}
+              className="inline-flex items-center gap-2 rounded-full border border-accent/40 px-5 py-2.5 text-xs font-semibold text-accent hover:bg-accent/10"
+            >
+              <Plus className="h-3 w-3" />
+              Add Pricing Variant
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Pricing add/edit form */}
+      {showPriceForm && (
+        <form
+          onSubmit={handlePriceSubmit}
+          className="rounded-2xl border border-line bg-surface p-6 sm:p-8"
+        >
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="font-display text-xl font-semibold text-foreground">
+                {editingPriceId ? "Edit Pricing Variant" : "Add Pricing Variant"}
+              </h2>
+              <p className="mt-1 text-xs text-muted">
+                Prices are stored in micro-USD internally. Enter USD below.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={closePricing}
+              className="rounded-full p-2 text-muted transition-colors hover:text-foreground"
+              aria-label="Close pricing form"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {priceFormError && (
+            <p className="mt-4 text-xs text-red-400">{priceFormError}</p>
+          )}
+
+          <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            <Field label="Pricing type">
+              <select
+                value={priceForm.pricingType}
+                onChange={(event) =>
+                  setPriceForm((prev) => ({
+                    ...prev,
+                    pricingType: event.target.value as ModelPricingType,
+                  }))
+                }
+                className="input font-mono text-xs"
+              >
+                <option value="PER_SECOND">Per second</option>
+                <option value="PER_VIDEO">Per video</option>
+                <option value="PER_MEGAPIXEL">Per megapixel</option>
+                <option value="PER_1K_TOKENS">Per 1,000 tokens</option>
+                <option value="CUSTOM">Custom</option>
+              </select>
+            </Field>
+
+            <Field label="Billing basis">
+              <select
+                value={priceForm.billingBasis}
+                onChange={(event) =>
+                  setPriceForm((prev) => ({
+                    ...prev,
+                    billingBasis: event.target.value as ModelBillingBasis,
+                  }))
+                }
+                className="input font-mono text-xs"
+              >
+                <option value="OUTPUT">Output</option>
+                <option value="INPUT">Input</option>
+                <option value="INPUT_AND_OUTPUT">Input + Output</option>
+              </select>
+            </Field>
+
+            <Field label="Resolution (optional)">
+              <input
+                value={priceForm.resolution}
+                onChange={(event) =>
+                  setPriceForm((prev) => ({ ...prev, resolution: event.target.value }))
+                }
+                placeholder="1920x1080"
+                className="input font-mono text-xs"
+              />
+              <p className="text-[9px] text-faint">
+                Leave empty to match all resolutions
+              </p>
+            </Field>
+
+            <Field label="Audio">
+              <label className="flex h-[42px] items-center gap-2 rounded-xl border border-line-strong bg-base px-4 text-sm text-muted">
+                <input
+                  type="checkbox"
+                  checked={priceForm.audio}
+                  onChange={(event) =>
+                    setPriceForm((prev) => ({ ...prev, audio: event.target.checked }))
+                  }
+                  className="h-4 w-4 accent-[var(--color-accent)]"
+                />
+                {priceForm.audio ? "Audio on" : "Audio off"}
+                <span className="text-[9px] text-faint ml-2">
+                  (leave unchecked to match any)
+                </span>
+              </label>
+            </Field>
+
+            <Field label="Price per unit (USD)">
+              <input
+                type="number"
+                step="0.000001"
+                min="0"
+                value={priceForm.priceUsd}
+                onChange={(event) =>
+                  setPriceForm((prev) => ({ ...prev, priceUsd: event.target.value }))
+                }
+                placeholder="0.084"
+                className="input font-mono text-xs"
+              />
+              <p className="text-[9px] text-faint">
+                Example: 0.084 for $0.084 per billing unit
+              </p>
+            </Field>
+
+            <Field label="Variant key">
+              <input
+                value={priceForm.variantKey}
+                onChange={(event) =>
+                  setPriceForm((prev) => ({ ...prev, variantKey: event.target.value }))
+                }
+                placeholder="default"
+                className="input font-mono text-xs"
+              />
+              <p className="text-[9px] text-faint">
+                Unique key for this pricing variant
+              </p>
+            </Field>
+
+            <Field label="Effective from">
+              <input
+                type="datetime-local"
+                value={priceForm.effectiveFrom}
+                onChange={(event) =>
+                  setPriceForm((prev) => ({ ...prev, effectiveFrom: event.target.value }))
+                }
+                className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field label="Effective to (optional)">
+              <input
+                type="datetime-local"
+                value={priceForm.effectiveTo}
+                onChange={(event) =>
+                  setPriceForm((prev) => ({ ...prev, effectiveTo: event.target.value }))
+                }
+                className="input font-mono text-xs"
+              />
+              <p className="text-[9px] text-faint">
+                Leave empty for ongoing pricing
+              </p>
+            </Field>
+
+            <Field
+              label="Pricing config (JSON, optional)"
+              className="sm:col-span-2 lg:col-span-3"
+            >
+              <textarea
+                value={priceForm.pricingConfig}
+                onChange={(event) =>
+                  setPriceForm((prev) => ({ ...prev, pricingConfig: event.target.value }))
+                }
+                rows={3}
+                placeholder='{ "key": "value" }'
+                className="input min-h-24 py-3 font-mono text-xs"
+              />
+              <p className="text-[9px] text-faint">
+                Type-specific configuration. Stored as-is, never executed.
+              </p>
+            </Field>
+          </div>
+
+          <div className="mt-6 flex items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={closePricing}
+              className="rounded-full border border-line-strong px-5 py-2.5 text-sm font-medium text-muted transition-colors hover:text-foreground"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={priceSaving}
+              className="rounded-full bg-accent px-6 py-2.5 text-sm font-semibold text-black transition-colors hover:bg-accent-dim disabled:opacity-50"
+            >
+              {priceSaving ? "Saving..." : editingPriceId ? "Save Pricing" : "Add Pricing"}
+            </button>
+          </div>
+        </form>
+      )}
     </div>
   )
 }

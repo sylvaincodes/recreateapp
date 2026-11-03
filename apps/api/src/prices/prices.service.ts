@@ -30,19 +30,27 @@ export class PricesService {
     const existing = await this.prisma.modelPrice.findFirst({
       where: {
         modelId: dto.modelId,
+        variantKey: dto.variantKey,
         effectiveFrom: dto.effectiveFrom,
       },
     });
     if (existing) {
-      throw new BadRequestException("Price for this model and effective date already exists");
+      throw new BadRequestException(
+        "Price for this model, variant, and effective date already exists",
+      );
     }
     return this.prisma.modelPrice.create({
       data: {
         modelId: dto.modelId,
+        pricingType: dto.pricingType,
+        billingBasis: dto.billingBasis,
+        resolution: dto.resolution ?? null,
+        audio: dto.audio ?? null,
+        pricePerUnitMicros: dto.pricePerUnitMicros,
+        pricingConfig: dto.pricingConfig ?? null,
+        variantKey: dto.variantKey,
         effectiveFrom: dto.effectiveFrom,
-        resolution: dto.resolution,
-        audio: dto.audio,
-        pricePerMicros: dto.pricePerMicros,
+        effectiveTo: dto.effectiveTo ?? null,
       },
     });
   }
@@ -58,9 +66,14 @@ export class PricesService {
       where: { id },
       data: {
         ...(dto.effectiveFrom !== undefined ? { effectiveFrom: dto.effectiveFrom } : {}),
+        ...(dto.pricingType !== undefined ? { pricingType: dto.pricingType } : {}),
+        ...(dto.billingBasis !== undefined ? { billingBasis: dto.billingBasis } : {}),
         ...(dto.resolution !== undefined ? { resolution: dto.resolution } : {}),
         ...(dto.audio !== undefined ? { audio: dto.audio } : {}),
-        ...(dto.pricePerMicros !== undefined ? { pricePerMicros: dto.pricePerMicros } : {}),
+        ...(dto.pricePerUnitMicros !== undefined ? { pricePerUnitMicros: dto.pricePerUnitMicros } : {}),
+        ...(dto.pricingConfig !== undefined ? { pricingConfig: dto.pricingConfig } : {}),
+        ...(dto.variantKey !== undefined ? { variantKey: dto.variantKey } : {}),
+        ...(dto.effectiveTo !== undefined ? { effectiveTo: dto.effectiveTo } : {}),
       },
     });
   }
@@ -76,4 +89,3 @@ export class PricesService {
     throw new BadRequestException("Price entries are append-only and cannot be deleted");
   }
 }
-

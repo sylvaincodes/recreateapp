@@ -16,6 +16,8 @@ import { StorageModule } from "./storage/storage.module.js";
 import { AdminModule } from "./admin/admin.module.js";
 import { CreditsModule } from "./credits/credits.module.js";
 import { GenerationsModule } from "./generations/generations.module.js";
+import { PricingSettingsModule } from "./pricing-settings/pricing-settings.module.js";
+import { MarkupOverridesModule } from "./markup-overrides/markup-overrides.module.js";
 
 @Module({
   imports: [
@@ -34,6 +36,8 @@ import { GenerationsModule } from "./generations/generations.module.js";
     AdminModule,
     CreditsModule,
     GenerationsModule,
+    PricingSettingsModule,
+    MarkupOverridesModule,
   ],
   controllers: [HealthController],
   providers: [],

@@ -2,6 +2,7 @@
 
 import {
   useEffect,
+  useMemo,
   useReducer,
   useRef,
   useState,
@@ -16,6 +17,7 @@ import {
   createTemplateSchema,
   extractPlaceholders,
   normalizeSlug,
+  type AccessLevel,
 } from "@repo/shared"
 import type {
   AdminSession,
@@ -127,6 +129,15 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
   const [reloadKey, setReloadKey] = useState(0)
   const [previewUrl, setPreviewUrl] = useState("")
   const [posterUrl, setPosterUrl] = useState("")
+  const [resolvedPricing, setResolvedPricing] = useState<{
+    providerCostUsd: number
+    customerPriceUsd: number
+    creditsPerGeneration: number
+    creditConversion: number
+    status: string
+    markupPercent: number
+  } | null>(null)
+  const [pricingLoading, setPricingLoading] = useState(false)
   const [activeUpload, setActiveUpload] = useState<UploadTarget | null>(null)
   const [previewUpload, dispatchPreview] = useReducer(
     uploadReducer,
@@ -152,8 +163,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
           ? source.durationSeconds
           : 10,
       resolution: source?.resolution ?? "1080p",
-      creditTier: source?.creditTier ?? "STANDARD",
-      creditCostOverride: source?.creditCostOverride ?? undefined,
+      accessLevel: source?.accessLevel ?? "FREE",
       promptTemplate: source?.promptTemplate ?? DEFAULT_PROMPT,
       negativePrompt: source?.negativePrompt ?? "",
       previewAssetId: source?.previewAssetId ?? "",
@@ -186,9 +196,12 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
   const posterAssetId =
     useWatch({ control: form.control, name: "posterAssetId" }) ?? ""
   const modelId = useWatch({ control: form.control, name: "modelId" }) ?? ""
+  const accessLevel =
+    useWatch({ control: form.control, name: "accessLevel" }) ?? "FREE"
 
   const selectedModel = models.find((model) => model.id === modelId)
   const capabilities = capabilitiesOf(selectedModel)
+
   const aspectRatioOptions =
     capabilities.aspectRatios && capabilities.aspectRatios.length > 0
       ? capabilities.aspectRatios
@@ -277,6 +290,65 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
       cancelled = true
     }
   }, [getValues, reloadKey, setValue])
+
+  useEffect(() => {
+    let cancelled = false
+
+    const fetchPricing = async () => {
+      const mId = getValues("modelId")
+      if (!mId) {
+        setResolvedPricing(null)
+        return
+      }
+
+      setPricingLoading(true)
+      try {
+        const result = await api.admin.templates.pricingPreview({
+          modelId: mId,
+          accessLevel: (getValues("accessLevel") ?? "FREE") as "FREE" | "PAID",
+          settings: {
+            duration: getValues("durationSeconds"),
+            resolution: getValues("resolution") || undefined,
+            audio: undefined,
+            aspectRatio: getValues("aspectRatio") || undefined,
+          },
+        })
+
+        if (cancelled) return
+
+        if (result.status === "CONFIGURED") {
+          setResolvedPricing({
+            providerCostUsd: result.providerCostUsd ?? 0,
+            customerPriceUsd: result.customerPriceUsd ?? 0,
+            creditsPerGeneration: result.creditsPerGeneration ?? 0,
+            creditConversion: result.creditConversion ?? 100,
+            status: result.status,
+            markupPercent: result.markupPercent ?? 0,
+          })
+        } else {
+          setResolvedPricing({
+            providerCostUsd: 0,
+            customerPriceUsd: 0,
+            creditsPerGeneration: 0,
+            creditConversion: 100,
+            status: "PRICING_NOT_CONFIGURED",
+            markupPercent: 0,
+          })
+        }
+      } catch (err) {
+        if (cancelled) return
+        setResolvedPricing(null)
+      } finally {
+        if (!cancelled) setPricingLoading(false)
+      }
+    }
+
+    void fetchPricing()
+
+    return () => {
+      cancelled = true
+    }
+  }, [getValues("modelId"), getValues("accessLevel"), getValues("durationSeconds"), getValues("resolution"), api])
 
   useEffect(() => {
     let cancelled = false
@@ -448,8 +520,8 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
       aspectRatio: data.aspectRatio,
       durationSeconds: data.durationSeconds,
       resolution: data.resolution || undefined,
-      creditTier: data.creditTier ?? "STANDARD",
-      creditCostOverride: data.creditCostOverride,
+      accessLevel: data.accessLevel ?? "FREE",
+      creditTier: "STANDARD" as "LITE" | "STANDARD" | "PREMIUM" | "ULTRA",
       promptTemplate: data.promptTemplate,
       negativePrompt: data.negativePrompt || undefined,
       previewAssetId: data.previewAssetId || undefined,
@@ -1013,6 +1085,74 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                     ? `Use @key in the prompt. This model supports up to ${capabilities.maxReferenceImages ?? 0} reference image(s), emitted as ${capabilities.referenceSyntax.token}.`
                     : "This model does not document a prompt token for reference images. Use text placeholders only."}
                 </p>
+              </div>
+
+              <div className="sm:col-span-2 lg:col-span-4 rounded-xl border border-line bg-base/60 p-4">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-muted">
+                  Pricing &amp; Credits
+                </p>
+                <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[10px] uppercase tracking-wider text-muted">Access level</label>
+                    <select
+                      {...register("accessLevel")}
+                      className="input text-xs"
+                    >
+                      <option value="FREE">FREE</option>
+                      <option value="PAID">PAID</option>
+                    </select>
+                    <p className="text-[9px] text-faint">
+                      FREE generations cost 0 credits; PAID require a price.
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-3">
+                  <p className="text-[10px] uppercase tracking-wider text-muted">
+                    Resolved cost per generation
+                  </p>
+                  {pricingLoading ? (
+                    <p className="text-xs text-faint">Calculating pricing…</p>
+                  ) : resolvedPricing ? (
+                    <>
+                      <p className="text-xs text-faint">Provider cost:</p>
+                      <p className="font-mono text-sm text-foreground">
+                        ${resolvedPricing.providerCostUsd.toFixed(4)}
+                      </p>
+                      {accessLevel === "PAID" ? (
+                        <>
+                          <p className="text-xs text-faint">Customer price:</p>
+                          <p className="font-mono text-sm text-foreground">
+                            ${resolvedPricing.customerPriceUsd.toFixed(4)}
+                          </p>
+                          <p className="text-xs text-faint">Credits per generation:</p>
+                          <p className="font-mono text-sm font-semibold text-accent">
+                            {resolvedPricing.creditsPerGeneration} credits
+                          </p>
+                          <p className="text-xs text-faint">Credit conversion:</p>
+                          <p className="font-mono text-sm text-muted">
+                            {resolvedPricing.creditConversion} credits = $1
+                          </p>
+                          <p className="text-xs text-faint">Markup:</p>
+                          <p className="font-mono text-sm text-muted">
+                            {resolvedPricing.markupPercent}%
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-xs text-faint">Credits per generation:</p>
+                          <p className="font-mono text-sm font-semibold text-accent">
+                            0 credits (FREE)
+                          </p>
+                          <p className="text-xs text-faint">Provider cost shown above; user pays 0 credits.</p>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-xs text-faint">
+                      Select a model to see pricing.
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
           )}
