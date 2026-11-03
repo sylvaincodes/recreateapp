@@ -14,6 +14,8 @@ import { AssetsModule } from "./assets/assets.module.js";
 import { AuditLogsModule } from "./audit-logs/audit-logs.module.js";
 import { StorageModule } from "./storage/storage.module.js";
 import { AdminModule } from "./admin/admin.module.js";
+import { CreditsModule } from "./credits/credits.module.js";
+import { GenerationsModule } from "./generations/generations.module.js";
 
 @Module({
   imports: [
@@ -30,6 +32,8 @@ import { AdminModule } from "./admin/admin.module.js";
     AuditLogsModule,
     StorageModule,
     AdminModule,
+    CreditsModule,
+    GenerationsModule,
   ],
   controllers: [HealthController],
   providers: [],

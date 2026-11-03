@@ -22,11 +22,15 @@ model Profile {
   email      String
   role       Role     @default(USER)
   status     Status   @default(ACTIVE)
+  credits    Int      @default(0)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
   @@index([authUserId])
   @@index([email])
+
+  generations Generation[]
+  creditTransactions CreditTransaction[]
 }
 
 // ============================================================================
@@ -44,6 +48,7 @@ model Model {
 
   templates     TemplateVersion[]
   prices        ModelPrice[]
+  generations   Generation[]
 
   @@unique([providerKey, modelId])
 }
@@ -102,6 +107,7 @@ model Asset {
   size          Int
   moderationStatus AssetModerationStatus @default(PENDING)
   createdAt     DateTime @default(now())
+  generations   Generation[]
 }
 
 // ============================================================================
@@ -151,6 +157,7 @@ model Template {
   publishedVersion TemplateVersion?   @relation("PublishedVersion", fields: [publishedVersionId], references: [id], onDelete: SetNull)
   draftVersion     TemplateVersion?   @relation("DraftVersion", fields: [draftVersionId], references: [id], onDelete: SetNull)
   versions         TemplateVersion[] @relation("TemplateVersions")
+  generations      Generation[]
 
   @@index([status, createdAt])
 }
@@ -188,6 +195,7 @@ model TemplateVersion {
 
   publishedFor      Template?   @relation("PublishedVersion")
   draftFor          Template?   @relation("DraftVersion")
+  generations       Generation[]
 
   @@unique([templateId, versionNumber])
   @@index([templateId, state])
@@ -213,6 +221,90 @@ model TemplateInput {
 
   @@unique([templateVersionId, key])
   @@index([templateVersionId, sortOrder])
+}
+
+// ============================================================================
+// Generation �?" async video generation jobs
+// ============================================================================
+model Generation {
+  id             String   @id @default(uuid())
+  userId         String
+  user           Profile? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  templateId     String
+  template       Template? @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  templateVersionId String
+  templateVersion TemplateVersion? @relation(fields: [templateVersionId], references: [id], onDelete: Cascade)
+  modelId        String
+  model          Model?   @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  status         GenerationStatus @default(QUEUED)
+  providerKey    String
+  providerRequestId String?   @unique
+  creditsReserved Int    @default(0)
+  creditsSpent    Int    @default(0)
+  inputValuesJson Json?
+  outputAssetId  String?
+  outputAsset    Asset?   @relation(fields: [outputAssetId], references: [id], onDelete: SetNull)
+  failureReason  String?
+  idempotencyKey String?   @unique
+  attemptSubmitting Int   @default(0)
+  attemptPolling   Int    @default(0)
+  attemptFinalizing Int   @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  completedAt    DateTime?
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@index([idempotencyKey])
+  @@unique([outputAssetId])
+}
+
+// ============================================================================
+// CreditTransaction �?" append-only credit ledger (auditable)
+// ============================================================================
+model CreditTransaction {
+  id        String   @id @default(uuid())
+  userId    String
+  user      Profile? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      CreditTransactionType
+  amount    Int
+  balanceAfter Int
+  referenceType String?
+  referenceId String?
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([type, createdAt])
+  @@unique([userId, type, referenceType, referenceId])
+}
+
+// ============================================================================
+// OutboxEvent — transactional outbox for QStash job publishing
+// ============================================================================
+model OutboxEvent {
+  id        String   @id @default(uuid())
+  jobType   String
+  generationId String?
+  payload   Json
+  status    OutboxEventStatus @default(PENDING)
+  attempts  Int      @default(0)
+  maxAttempts Int    @default(10)
+  nextRunAt DateTime @default(now())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  lockedAt  DateTime?
+  lockedBy  String?
+
+  @@index([status, nextRunAt])
+  @@index([lockedAt, lockedBy])
+  @@unique([generationId, jobType])
+}
+
+enum OutboxEventStatus {
+  PENDING
+  PUBLISHED
+  FAILED
 }
 
 // ============================================================================
@@ -289,6 +381,26 @@ enum CreditTierName {
 enum AccessLevel {
   FREE
   PAID
+}
+
+enum GenerationStatus {
+  QUEUED
+  SUBMITTING
+  AMBIGUOUS_SUBMISSION
+  PROCESSING
+  FINALIZING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum CreditTransactionType {
+  RESERVE
+  CAPTURE
+  REFUND
+  ADJUST
+  SUBSCRIPTION_GRANT
+  PURCHASE
 }
 
 

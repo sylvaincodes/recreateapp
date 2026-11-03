@@ -5,6 +5,7 @@ import type { AdminTemplate } from "@repo/shared"
 import { Clock3, Film, Search, Sparkles } from "lucide-react"
 import { EmptyState } from "./EmptyState"
 import { TemplateStatusBadge } from "./StatusBadge"
+import { GenerationForm } from "./GenerationForm"
 
 function templateName(template: AdminTemplate) {
   return template.activeVersion?.name || template.slug
@@ -24,6 +25,7 @@ function templatePoster(template: AdminTemplate) {
 export function TemplateGallery({ templates }: { templates: AdminTemplate[] }) {
   const [query, setQuery] = useState("")
   const [category, setCategory] = useState("All")
+  const [generatingTemplateId, setGeneratingTemplateId] = useState<string | null>(null)
 
   const categories = useMemo(() => {
     const values = new Set(
@@ -53,6 +55,8 @@ export function TemplateGallery({ templates }: { templates: AdminTemplate[] }) {
       return haystack.includes(search)
     })
   }, [category, query, templates])
+
+  const generatingTemplate = filtered.find((t) => t.id === generatingTemplateId)
 
   return (
     <div className="space-y-8">
@@ -109,65 +113,101 @@ export function TemplateGallery({ templates }: { templates: AdminTemplate[] }) {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
-          {filtered.map((template) => {
-            const version = template.activeVersion
+        <>
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
+            {filtered.map((template) => {
+              const version = template.activeVersion
+              const isGenerating = generatingTemplateId === template.id
 
-            return (
-              <article
-                key={template.id}
-                className="group flex flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-all duration-300 hover:-translate-y-0.5 hover:border-accent/40"
-              >
-                <div
-                  className="relative aspect-[16/10] w-full bg-surface-2 bg-cover bg-center"
-                  style={{
-                    backgroundImage: `url(${templatePoster(template)})`,
-                  }}
+              return (
+                <article
+                  key={template.id}
+                  className="group flex flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-all duration-300 hover:-translate-y-0.5 hover:border-accent/40"
                 >
-                  <div className="absolute inset-0 bg-gradient-to-t from-base/80 via-transparent to-transparent" />
-                  <div className="absolute left-3 top-3">
-                    <TemplateStatusBadge status={template.status} />
-                  </div>
-                  <div className="absolute bottom-3 left-3 flex items-center gap-2">
-                    <span className="rounded-full border border-line-strong bg-base/80 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-foreground backdrop-blur">
-                      {templateCategory(template)}
-                    </span>
-                    <span className="flex items-center gap-1 rounded-full border border-line-strong bg-base/80 px-2.5 py-0.5 font-mono text-[10px] text-muted backdrop-blur">
-                      <Clock3 className="h-3 w-3" />
-                      {version?.durationSeconds ?? 0}s
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex flex-1 flex-col p-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
-                      {templateName(template)}
-                    </h2>
-                    <span className="shrink-0 rounded-full border border-accent/20 bg-accent/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-accent">
-                      {version?.creditCost ?? 0} cr
-                    </span>
+                  <div
+                    className="relative aspect-[16/10] w-full bg-surface-2 bg-cover bg-center"
+                    style={{
+                      backgroundImage: `url(${templatePoster(template)})`,
+                    }}
+                  >
+                    <div className="absolute inset-0 bg-gradient-to-t from-base/80 via-transparent to-transparent" />
+                    <div className="absolute left-3 top-3">
+                      <TemplateStatusBadge status={template.status} />
+                    </div>
+                    <div className="absolute bottom-3 left-3 flex items-center gap-2">
+                      <span className="rounded-full border border-line-strong bg-base/80 px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-foreground backdrop-blur">
+                        {templateCategory(template)}
+                      </span>
+                      <span className="flex items-center gap-1 rounded-full border border-line-strong bg-base/80 px-2.5 py-0.5 font-mono text-[10px] text-muted backdrop-blur">
+                        <Clock3 className="h-3 w-3" />
+                        {version?.durationSeconds ?? 0}s
+                      </span>
+                    </div>
                   </div>
 
-                  <p className="mt-2 line-clamp-2 flex-1 text-sm leading-relaxed text-muted">
-                    {version?.description ||
-                      "A cinematic AI template ready to recreate."}
-                  </p>
+                  <div className="flex flex-1 flex-col p-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <h2 className="font-display text-lg font-semibold tracking-tight text-foreground">
+                        {templateName(template)}
+                      </h2>
+                      <span className="shrink-0 rounded-full border border-accent/20 bg-accent/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-accent">
+                        {version?.creditCost ?? 0} cr
+                      </span>
+                    </div>
 
-                  <div className="mt-4 flex items-center justify-between border-t border-line pt-4">
-                    <span className="font-mono text-[10px] uppercase tracking-wider text-faint">
-                      {version?.aspectRatio || "9:16"}
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-xs text-faint">
-                      <Sparkles className="h-3.5 w-3.5" />
-                      Generator ready
-                    </span>
+                    <p className="mt-2 line-clamp-2 flex-1 text-sm leading-relaxed text-muted">
+                      {version?.description ||
+                        "A cinematic AI template ready to recreate."}
+                    </p>
+
+                    <div className="mt-4 flex items-center justify-between border-t border-line pt-4">
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-faint">
+                        {version?.aspectRatio || "9:16"}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-xs text-faint">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Generator ready
+                      </span>
+                    </div>
+
+                    <button
+                      onClick={() =>
+                        isGenerating
+                          ? setGeneratingTemplateId(null)
+                          : setGeneratingTemplateId(template.id)
+                      }
+                      className={`mt-4 w-full rounded-full border px-4 py-2 font-mono text-xs font-semibold uppercase tracking-wider transition-colors ${
+                        isGenerating
+                          ? "border-accent/20 bg-accent/10 text-accent"
+                          : "border-line-strong text-foreground hover:border-accent/60 hover:bg-accent/10"
+                      }`}
+                    >
+                      {isGenerating ? "Configure" : "Generate"}
+                    </button>
                   </div>
-                </div>
-              </article>
-            )
-          })}
-        </div>
+
+                  {isGenerating && generatingTemplate && (
+                    <div className="p-4 border-t border-line bg-surface-2/50">
+                      <GenerationForm
+                        template={generatingTemplate}
+                        onClose={() => setGeneratingTemplateId(null)}
+                      />
+                    </div>
+                  )}
+                </article>
+              )
+            })}
+          </div>
+
+          {generatingTemplate && generatingTemplateId && !filtered.some((t) => t.id === generatingTemplateId) && (
+            <div className="rounded-xl border border-line bg-surface p-6">
+              <GenerationForm
+                template={generatingTemplate}
+                onClose={() => setGeneratingTemplateId(null)}
+              />
+            </div>
+          )}
+        </>
       )}
     </div>
   )

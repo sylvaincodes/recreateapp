@@ -5,6 +5,7 @@ import { slugSchema } from './slug.ts';
 
 export * from './placeholders.ts';
 export * from './slug.ts';
+export * from './pricing.ts';
 
 // ============================================================================
 // Template Input (shared between web and API)
@@ -155,6 +156,7 @@ export const uploadKindSchema = z.enum([
   "source_video",
   "preview_video",
   "poster",
+  "output",
 ]);
 export type UploadKind = z.infer<typeof uploadKindSchema>;
 
@@ -214,6 +216,8 @@ export type AssetModerationStatus = "PENDING" | "APPROVED" | "REJECTED";
 export type CreditTierName = "LITE" | "STANDARD" | "PREMIUM" | "ULTRA";
 export type AccessLevel = "FREE" | "PAID";
 export type TemplateStatus = "DRAFT" | "TESTING" | "PUBLISHED" | "ARCHIVED";
+export type GenerationStatus = "QUEUED" | "SUBMITTING" | "AMBIGUOUS_SUBMISSION" | "PROCESSING" | "FINALIZING" | "COMPLETED" | "FAILED" | "CANCELLED";
+export type OutboxEventStatus = "PENDING" | "PUBLISHED" | "FAILED";
 export type TemplateVersionState = "DRAFT" | "PUBLISHED" | "ARCHIVED";
 export type ProviderModelStatus = "ACTIVE" | "INACTIVE";
 
@@ -354,6 +358,21 @@ export interface CreditTier {
   createdAt: string | Date;
 }
 
+export interface OutboxEvent {
+  id: string;
+  jobType: string;
+  generationId?: string | null;
+  payload: Record<string, any>;
+  status: OutboxEventStatus;
+  attempts: number;
+  maxAttempts: number;
+  nextRunAt: string | Date;
+  createdAt: string | Date;
+  updatedAt: string | Date;
+  lockedAt?: string | Date | null;
+  lockedBy?: string | null;
+}
+
 export interface Category {
   id: string;
   slug: string;
@@ -487,9 +506,10 @@ export interface AdminGeneration {
   userId: string;
   templateId: string;
   templateVersionId: string;
-  status: string;
+  status: GenerationStatus;
   modelId: string;
   providerKey: string;
+  providerRequestId?: string | null;
   creditsReserved: number;
   creditsSpent: number;
   inputValuesJson?: Record<string, any>;
@@ -499,6 +519,10 @@ export interface AdminGeneration {
     storageKey: string;
     mimeType: string;
   } | null;
+  failureReason?: string | null;
+  attemptSubmitting: number;
+  attemptPolling: number;
+  attemptFinalizing: number;
   user?: {
     id: string;
     email: string;
