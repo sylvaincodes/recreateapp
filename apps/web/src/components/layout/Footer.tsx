@@ -1,4 +1,5 @@
 import Link from "next/link"
+import Image from "next/image"
 
 export function Footer() {
   return (
@@ -6,23 +7,30 @@ export function Footer() {
       <div className="container mx-auto px-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="flex items-center gap-2">
-            <div className="h-8 w-8 rounded-full bg-accent flex items-center justify-center">
-              <span className="text-black font-display font-bold text-xs tracking-tighter">
-                R
+            <Link
+              href="/marketing"
+              className="flex items-center gap-2"
+            >
+              <Image
+                src="/logo/logo-r-only.svg"
+                alt="Recreate"
+                width={32}
+                height={32}
+                className="h-8 w-8"
+              />
+              <span className="font-display font-bold text-lg tracking-tight text-foreground">
+                Recreate
               </span>
-            </div>
-            <span className="font-display font-bold text-lg tracking-tight text-foreground">
-              Recreate
-            </span>
+            </Link>
           </div>
           <div className="flex flex-col md:flex-row gap-4 text-sm text-muted">
-            <Link href="/" className="hover:text-accent transition-colors">
+            <Link href="/templates" className="hover:text-accent transition-colors">
               Templates
             </Link>
-            <Link href="/" className="hover:text-accent transition-colors">
+            <Link href="/dashboard" className="hover:text-accent transition-colors">
               Dashboard
             </Link>
-            <Link href="/" className="hover:text-accent transition-colors">
+            <Link href="/pricing" className="hover:text-accent transition-colors">
               Pricing
             </Link>
           </div>

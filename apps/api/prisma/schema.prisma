@@ -441,6 +441,8 @@ model TemplateVersion {
   previewAssetId    String?
   posterAssetId     String?
   estimatedProviderCostMicros Int
+  customerCostMicros Int @default(0)
+  creditCost Int @default(0)
   createdBy         String
   createdAt         DateTime @default(now())
   publishedAt       DateTime?

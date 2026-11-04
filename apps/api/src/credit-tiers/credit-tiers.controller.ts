@@ -17,6 +17,11 @@ import {
 import { AuthGuard } from "../auth/auth.guard.js";
 import { RolesGuard } from "../auth/roles.guard.js";
 import { Roles } from "../auth/roles.guard.js";
+import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
+import {
+  createCreditTierSchema,
+  updateCreditTierSchema,
+} from "@repo/shared";
 
 @Controller("admin/credit-tiers")
 @UseGuards(AuthGuard, RolesGuard)
@@ -35,12 +40,17 @@ export class CreditTiersController {
   }
 
   @Post()
-  async create(@Body() dto: CreateCreditTierInput) {
+  async create(
+    @Body(new ZodValidationPipe(createCreditTierSchema)) dto: CreateCreditTierInput,
+  ) {
     return this.creditTiersService.create(dto);
   }
 
   @Put(":id")
-  async update(@Param("id", new ParseUUIDPipe()) id: string, @Body() dto: UpdateCreditTierInput) {
+  async update(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Body(new ZodValidationPipe(updateCreditTierSchema)) dto: UpdateCreditTierInput,
+  ) {
     return this.creditTiersService.update(id, dto);
   }
 

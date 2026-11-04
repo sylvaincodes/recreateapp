@@ -71,7 +71,9 @@ function getGenerationErrorMessage(error: unknown): string {
 }
 
 export function GenerationForm({ template }: GenerationFormProps) {
+
   const version = template.activeVersion
+  console.log("sdsd", version)
   const fields: TemplateInputField[] = (version?.inputs ?? []).map((input) => ({
     key: input.key,
     type: input.type as TemplateInputType,
@@ -124,17 +126,19 @@ export function GenerationForm({ template }: GenerationFormProps) {
 
       setPricingLoading(true)
       try {
-        const result = await api.admin.templates.pricingPreview({
+        const result = await api.templates.pricingPreview({
           modelId: version.modelId,
-          accessLevel: template.accessLevel,
-          settings: {
-            duration: version.durationSec,
-            resolution: version.resolution ?? undefined,
-            audio: undefined,
-            aspectRatio: version.aspectRatio ?? undefined,
-          },
+          accessLevel: template.accessLevel ?? "FREE",
+          settings: Object.fromEntries(
+            Object.entries({
+              duration: version.durationSec,
+              resolution: version.resolution ?? undefined,
+              audio: undefined,
+              aspectRatio: version.aspectRatio ?? undefined,
+            }).filter(([, v]) => v !== undefined)
+          ),
         })
-
+        console.log("result:",result);
         if (!cancelled) {
           setPricing(result)
         }
@@ -368,10 +372,10 @@ export function GenerationForm({ template }: GenerationFormProps) {
               </div>
             ) : pricing?.status === "CONFIGURED" ? (
               <div className="space-y-2">
-                <div className="flex justify-between text-sm">
+                {/* <div className="flex justify-between text-sm">
                   <span className="text-muted">Provider Cost</span>
                   <span className="text-foreground font-medium">
-                    {(pricing?.providerCostMicros ?? 0  / 1_000_000).toFixed(2)}
+                    {((version?.estimatedProviderCostMicros ?? 0) / 1_000_000).toFixed(2)}$
                   </span>
                 </div>
                 <div className="flex justify-between text-sm">
@@ -379,17 +383,17 @@ export function GenerationForm({ template }: GenerationFormProps) {
                   <span className="text-foreground font-medium">
                     {pricing.markupPercent}%
                   </span>
-                </div>
+                </div> */}
                 <div className="flex justify-between text-sm">
                   <span className="text-muted">Customer Price</span>
                   <span className="text-foreground font-medium">
-                    {(pricing?.customerPriceMicros ?? 0 / 1_000_000).toFixed(2)}
+                    {((version?.customerCostMicros ?? 0) / 1_000_000).toFixed(2)}$
                   </span>
                 </div>
                 <div className="flex justify-between text-sm text-accent">
                   <span className="font-medium">Credits Required</span>
                   <span className="font-bold">
-                    {pricing.creditsPerGeneration} cr
+                    {version.creditCost} cr
                   </span>
                 </div>
                 <div className="text-xs text-muted">

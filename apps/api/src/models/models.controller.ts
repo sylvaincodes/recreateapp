@@ -19,6 +19,11 @@ import type {
 import { AuthGuard } from "../auth/auth.guard.js";
 import { RolesGuard } from "../auth/roles.guard.js";
 import { Roles } from "../auth/roles.guard.js";
+import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
+import {
+  createModelSchema,
+  updateModelSchema,
+} from "@repo/shared";
 
 @Controller("admin/models")
 @UseGuards(AuthGuard, RolesGuard)
@@ -40,12 +45,17 @@ export class ModelsController {
   }
 
   @Post()
-  async create(@Body() dto: CreateModelInput) {
+  async create(
+    @Body(new ZodValidationPipe(createModelSchema)) dto: CreateModelInput,
+  ) {
     return this.modelsService.create(dto);
   }
 
   @Put(":id")
-  async update(@Param("id", new ParseUUIDPipe()) id: string, @Body() dto: UpdateModelInput) {
+  async update(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Body(new ZodValidationPipe(updateModelSchema)) dto: UpdateModelInput,
+  ) {
     return this.modelsService.update(id, dto);
   }
 

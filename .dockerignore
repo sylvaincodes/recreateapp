@@ -1,0 +1,16 @@
+node_modules
+.pnpm-store
+.turbo
+.next
+dist
+build
+out
+coverage
+.env
+.env.local
+.env.example
+.env.*.local
+.git
+.gitignore
+Dockerfile
+.dockerignore

@@ -1,6 +1,7 @@
 "use client"
 
 import Link from "next/link"
+import Image from "next/image"
 import { useRouter } from "next/navigation"
 import { useState } from "react"
 import { Menu, LogOut } from "lucide-react"
@@ -46,16 +47,20 @@ export function Navbar({
       <div className="container mx-auto px-4 py-4">
         <nav className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="h-8 w-8 rounded-full bg-accent flex items-center justify-center">
-              <span className="text-black font-display font-bold text-xs tracking-tighter">
-                R
-              </span>
-            </div>
             <Link
               href={isAdmin ? "/admin" : "/marketing"}
-              className="font-display font-bold text-lg tracking-tight text-foreground"
+              className="flex items-center gap-2"
             >
-              Recreate
+              <Image
+                src="/logo/logo-r-only.svg"
+                alt="Recreate"
+                width={32}
+                height={32}
+                className="h-8 w-8"
+              />
+              <span className="font-display font-bold text-lg tracking-tight text-foreground">
+                Recreate
+              </span>
             </Link>
           </div>
 

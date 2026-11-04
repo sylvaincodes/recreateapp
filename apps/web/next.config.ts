@@ -6,6 +6,7 @@ import type { NextConfig } from "next";
 // dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 const nextConfig: NextConfig = {
+  output: "standalone",
   /* config options here */
   turbopack: {
     rules: {

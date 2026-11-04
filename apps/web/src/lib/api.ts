@@ -13,7 +13,6 @@ import type {
   CreateTemplateInput,
   GenerateVideoRequestDto,
   GenerationSummary,
-  CreditGrant,
   CreditPack,
   ModelPrice,
   PaginatedAdminTemplates,
@@ -466,6 +465,14 @@ export const api = {
     getCategories: () => apiRequestWithCache<Category[]>("/templates/categories"),
     getBySlug: (slug: string) =>
       apiRequestWithCache<AdminTemplate>(`/templates/${slug}`),
+    pricingPreview: (data: PricingPreviewRequest) =>
+      apiRequestWithCache<PricingPreviewResponse>(
+        "/templates/pricing-preview",
+        {
+          method: "POST",
+          body: JSON.stringify(data),
+        },
+      ),
   },
   generations: {
     create: (data: GenerateVideoRequestDto) =>
@@ -498,19 +505,9 @@ export const api = {
   },
   subscription: {
     get: () => apiRequestWithCache<UserSubscription>("/user/subscription"),
-    grantMonthly: () =>
-      apiRequestWithCache<CreditGrant>(
-        "/user/subscription/grant-monthly",
-        { method: "POST" },
-      ),
   },
   creditPacks: {
     getAll: () =>
       apiRequestWithCache<CreditPack[]>("/user/credit-packs"),
-    purchase: (packId: string) =>
-      apiRequestWithCache<{ bucket: CreditPack; grant: CreditGrant; pack: CreditPack }>(
-        `/user/credit-packs/${packId}/purchase`,
-        { method: "POST" },
-      ),
   },
 }

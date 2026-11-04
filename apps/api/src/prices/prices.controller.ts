@@ -17,6 +17,11 @@ import {
 import { AuthGuard } from "../auth/auth.guard.js";
 import { RolesGuard } from "../auth/roles.guard.js";
 import { Roles } from "../auth/roles.guard.js";
+import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
+import {
+  createPriceSchema,
+  updatePriceSchema,
+} from "@repo/shared";
 
 @Controller("admin/prices")
 @UseGuards(AuthGuard, RolesGuard)
@@ -35,12 +40,17 @@ export class PricesController {
   }
 
   @Post()
-  async create(@Body() dto: CreatePriceInput) {
+  async create(
+    @Body(new ZodValidationPipe(createPriceSchema)) dto: CreatePriceInput,
+  ) {
     return this.pricesService.create(dto);
   }
 
   @Put(":id")
-  async update(@Param("id", new ParseUUIDPipe()) id: string, @Body() dto: UpdatePriceInput) {
+  async update(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Body(new ZodValidationPipe(updatePriceSchema)) dto: UpdatePriceInput,
+  ) {
     return this.pricesService.update(id, dto);
   }
 

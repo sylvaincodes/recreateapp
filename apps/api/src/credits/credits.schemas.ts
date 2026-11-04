@@ -6,9 +6,4 @@ export const creditAdjustSchema = z.object({
   reason: z.string().min(1, "Reason is required"),
 });
 
-export const creditPurchaseSchema = z.object({
-  amount: z.number().int().positive("Amount must be positive"),
-});
-
 export type CreditAdjustInput = z.infer<typeof creditAdjustSchema>;
-export type CreditPurchaseInput = z.infer<typeof creditPurchaseSchema>;

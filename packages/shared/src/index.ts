@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { placeholderKeySchema } from './placeholders.ts';
 import type { ReferenceSyntax } from './placeholders.ts';
+import { placeholderKeySchema } from './placeholders.ts';
 import { slugSchema } from './slug.ts';
 
 export * from './placeholders.ts';
@@ -170,9 +170,9 @@ export type UpdateMarkupOverrideInput = z.infer<typeof updateMarkupOverrideSchem
 
 export const pricingPreviewRequestSchema = z.object({
   modelId: z.string().uuid("Invalid model ID format"),
-  accessLevel: z.enum(["FREE", "PAID"]),
+  accessLevel: z.enum(["FREE", "PAID"]).default("FREE"),
   settings: z.object({
-    duration: z.number().int().positive("Duration must be positive").optional(),
+    duration: z.number().int().nonnegative("Duration must be non-negative").optional(),
     resolution: z.string().optional(),
     audio: z.boolean().optional(),
     aspectRatio: z.string().optional(),
@@ -406,6 +406,15 @@ export type ProviderModelResponse = ProviderModel;
 export type ModelPricingType = "PER_SECOND" | "PER_VIDEO" | "PER_MEGAPIXEL" | "PER_1K_TOKENS" | "CUSTOM";
 export type ModelBillingBasis = "OUTPUT" | "INPUT" | "INPUT_AND_OUTPUT";
 
+// A JSON value, shaped to accept what Prisma returns for Json columns
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue | undefined };
+
 export interface ModelPrice {
   id: string;
   modelId: string;
@@ -414,7 +423,7 @@ export interface ModelPrice {
   resolution?: string | null;
   audio?: boolean | null;
   pricePerUnitMicros: number;
-  pricingConfig?: Record<string, any> | null;
+  pricingConfig?: JsonValue;
   variantKey: string;
   effectiveFrom: string | Date;
   effectiveTo?: string | Date | null;
@@ -589,6 +598,8 @@ export interface AdminTemplateVersion {
   publishedAt?: string | Date | null;
   createdAt: string | Date;
   updatedAt?: string | Date;
+  customerCostMicros: number;
+  estimatedProviderCostMicros: number;
 }
 
 export interface AdminTemplate {
@@ -611,6 +622,9 @@ export interface AdminTemplate {
   versions?: AdminTemplateVersion[];
   generationCount?: number;
   accessLevel: AccessLevel;
+  customerCostMicros: number;
+  creditCost: number;
+  estimatedProviderCostMicros: number
 }
 
 export interface PaginatedResponse<T> {

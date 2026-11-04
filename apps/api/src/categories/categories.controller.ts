@@ -17,6 +17,11 @@ import {
 import { AuthGuard } from "../auth/auth.guard.js";
 import { RolesGuard } from "../auth/roles.guard.js";
 import { Roles } from "../auth/roles.guard.js";
+import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
+import {
+  createCategorySchema,
+  updateCategorySchema,
+} from "@repo/shared";
 
 @Controller("admin/categories")
 @UseGuards(AuthGuard, RolesGuard)
@@ -35,12 +40,17 @@ export class CategoriesController {
   }
 
   @Post()
-  async create(@Body() dto: CreateCategoryInput) {
+  async create(
+    @Body(new ZodValidationPipe(createCategorySchema)) dto: CreateCategoryInput,
+  ) {
     return this.categoriesService.create(dto);
   }
 
   @Put(":id")
-  async update(@Param("id", new ParseUUIDPipe()) id: string, @Body() dto: UpdateCategoryInput) {
+  async update(
+    @Param("id", new ParseUUIDPipe()) id: string,
+    @Body(new ZodValidationPipe(updateCategorySchema)) dto: UpdateCategoryInput,
+  ) {
     return this.categoriesService.update(id, dto);
   }
 

@@ -17,12 +17,13 @@ import {
   type GenerateVideoRequestInput,
 } from "./generations.schemas.js";
 import { AuthGuard } from "../auth/auth.guard.js";
+import { EmailVerifiedGuard } from "../auth/email-verified.guard.js";
 import { Roles, RolesGuard } from "../auth/roles.guard.js";
 import { parsePagination } from "../common/pagination.js";
 import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
 
 @Controller("generations")
-@UseGuards(AuthGuard)
+@UseGuards(AuthGuard, EmailVerifiedGuard)
 export class GenerationsController {
   constructor(private readonly generations: GenerationsService) {}
 

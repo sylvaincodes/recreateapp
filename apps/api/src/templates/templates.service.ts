@@ -6,12 +6,10 @@ import {
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Prisma, type TemplateStatus } from "@prisma/client";
-import { PrismaService } from "../prisma/prisma.service.js";
-import { AuditLogsService } from "../audit-logs/audit-logs.service.js";
-import { toCursorPage } from "../common/pagination.js";
 import {
   isReservedSlug,
   normalizeSlug,
+  resolvePricingSnapshot,
   suggestSlug,
   validateTemplateBindings,
   type AdminTemplate,
@@ -25,10 +23,13 @@ import {
   type PromptBindingInput,
   type PublishTemplateInput,
   type TemplateVersionState,
-  type UpdateTemplateInput,
-  type CreditCostResult,
-  resolveCreditCost,
+  type UpdateTemplateInput
 } from "@repo/shared";
+import { AuditLogsService } from "../audit-logs/audit-logs.service.js";
+import { toCursorPage } from "../common/pagination.js";
+import { MarkupOverridesService } from "../markup-overrides/markup-overrides.service.js";
+import { PricingSettingsService } from "../pricing-settings/pricing-settings.service.js";
+import { PrismaService } from "../prisma/prisma.service.js";
 
 function isUniqueConstraintError(error: unknown): boolean {
   return (
@@ -65,11 +66,14 @@ export class TemplatesService {
     private readonly prisma: PrismaService,
     private readonly auditLogsService: AuditLogsService,
     private readonly config: ConfigService,
+    private readonly pricingSettings: PricingSettingsService,
+    private readonly markupOverrides: MarkupOverridesService,
   ) {}
 
   async createTemplate(userId: string, dto: CreateTemplateInput): Promise<AdminTemplate> {
     const model = await this.prisma.model.findUnique({
       where: { id: dto.modelId },
+      include: { prices: true },
     });
     if (!model || !model.isActive) {
       throw new NotFoundException(`Model ${dto.modelId} not found or inactive`);
@@ -102,6 +106,27 @@ export class TemplatesService {
 
     const state: TemplateVersionState = published ? "PUBLISHED" : "DRAFT";
 
+    // Compute pricing for the template version
+    const [platformSettings, modelMarkupOverride] = await Promise.all([
+      this.pricingSettings.getCurrent(),
+      this.markupOverrides.getForModel(model.id),
+    ]);
+
+    const prices = Array.isArray(model.prices) ? model.prices : [];
+
+    const pricingSnapshot = resolvePricingSnapshot({
+      modelId: dto.modelId,
+      accessLevel: dto.accessLevel ?? "FREE",
+      prices,
+      platformSettings,
+      modelMarkupOverride,
+      now: new Date(),
+      resolution: dto.resolution ?? undefined,
+      audio: undefined,
+      durationSeconds: dto.durationSeconds,
+      creditCostOverride: undefined,
+    });
+
     let templateId: string;
     try {
       const template = await this.prisma.$transaction(async (tx) => {
@@ -132,8 +157,10 @@ export class TemplatesService {
             accessLevel: dto.accessLevel ?? "FREE",
             previewAssetId: dto.previewAssetId,
             posterAssetId: dto.posterAssetId,
-            estimatedProviderCostMicros: dto.estimatedProviderCostMicros ?? 0,
-            createdBy: dto.createdBy ?? userId,
+            estimatedProviderCostMicros: pricingSnapshot.providerCostMicros,
+            customerCostMicros: pricingSnapshot.customerPriceMicros,
+            creditCost: pricingSnapshot.creditsCharged,
+            createdBy: userId,
             publishedAt: published ? new Date() : null,
           },
         });
@@ -271,7 +298,14 @@ export class TemplatesService {
         },
       },
       orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
-      select: { id: true, slug: true, name: true },
+      select: {
+  id: true,
+  slug: true,
+  name: true,
+  sortOrder: true,
+  createdAt: true,
+  updatedAt: true,
+},
     });
   }
 
@@ -443,7 +477,7 @@ export class TemplatesService {
             if (dto.inputs.length > 0) {
               await tx.templateInput.createMany({
                 data: dto.inputs.map((input) => ({
-                  templateVersionId: template.draftVersionId,
+                  templateVersionId: template.draftVersionId!,
                   key: input.key,
                   type: input.type,
                   label: input.label,
@@ -512,6 +546,33 @@ export class TemplatesService {
 
     await this.validatePublish(template.id, draftVersion.id);
 
+    // Recompute pricing for the draft version being published
+    const [platformSettings, modelMarkupOverride] = await Promise.all([
+      this.pricingSettings.getCurrent(),
+      this.markupOverrides.getForModel(draftVersion.modelId),
+    ]);
+
+    const draftVersionWithPrices = await this.prisma.model.findUnique({
+      where: { id: draftVersion.modelId },
+      include: { prices: true },
+    });
+    const prices = Array.isArray(draftVersionWithPrices?.prices)
+      ? draftVersionWithPrices.prices
+      : [];
+
+    const pricingSnapshot = resolvePricingSnapshot({
+      modelId: draftVersion.modelId,
+      accessLevel: draftVersion.accessLevel,
+      prices,
+      platformSettings,
+      modelMarkupOverride,
+      now: new Date(),
+      resolution: draftVersion.resolution ?? undefined,
+      audio: undefined,
+      durationSeconds: draftVersion.durationSec,
+      creditCostOverride: undefined,
+    });
+
     await this.prisma.$transaction(async (tx) => {
       // Archive any previously published version so published versions stay immutable
       if (template.publishedVersionId) {
@@ -523,7 +584,13 @@ export class TemplatesService {
 
       await tx.templateVersion.update({
         where: { id: draftVersion.id },
-        data: { state: "PUBLISHED", publishedAt: new Date() },
+        data: {
+          state: "PUBLISHED",
+          publishedAt: new Date(),
+          estimatedProviderCostMicros: pricingSnapshot.providerCostMicros,
+          customerCostMicros: pricingSnapshot.customerPriceMicros,
+          creditCost: pricingSnapshot.creditsCharged,
+        },
       });
 
       await tx.template.update({
@@ -618,7 +685,7 @@ export class TemplatesService {
           modelId: source.modelId,
           promptTemplate: source.promptTemplate,
           negativePrompt: source.negativePrompt,
-          modelParams: source.modelParams,
+          modelParams: source.modelParams ?? Prisma.DbNull,
           creditTier: source.creditTier,
           creditCostOverride: source.creditCostOverride,
           accessLevel: source.accessLevel,
@@ -641,7 +708,7 @@ export class TemplatesService {
             helpText: input.helpText,
             required: input.required,
             sortOrder: input.sortOrder,
-            config: input.config,
+            config: input.config ?? Prisma.DbNull,
             mapsTo: input.mapsTo,
             slot: input.slot,
             promptHint: input.promptHint,
@@ -902,6 +969,10 @@ export class TemplatesService {
       versions: Array.isArray(template.versions)
         ? template.versions.map((version: any) => this.toAdminVersion(version))
         : undefined,
+      accessLevel: template.accessLevel,
+      estimatedProviderCostMicros: template.estimatedProviderCostMicros,
+      creditCost: template.creditCost,
+      customerCostMicros: template.customerCostMicros
     };
   }
 
@@ -941,20 +1012,8 @@ export class TemplatesService {
       durationSeconds: version.durationSec,
       durationSec: version.durationSec,
       resolution: version.resolution,
-      creditCost: (() => {
-        const result = resolveCreditCost({
-          accessLevel: version.accessLevel,
-          prices: Array.isArray((version.model as any)?.prices)
-            ? (version.model as any).prices
-            : [],
-          now: new Date(),
-          resolution: version.resolution,
-          audio: false,
-          durationSeconds: version.durationSec,
-          creditCostOverride: version.creditCostOverride,
-        });
-        return result.credits;
-      })(),
+      creditCost: version.creditCost,
+      customerCostMicros: version.customerCostMicros ?? 0,
       creditTier: version.creditTier,
       creditCostOverride: version.creditCostOverride,
       accessLevel: version.accessLevel,
@@ -971,6 +1030,7 @@ export class TemplatesService {
       publishedAt: version.publishedAt,
       createdAt: version.createdAt,
       updatedAt: version.updatedAt,
+      estimatedProviderCostMicros: version.estimatedProviderCostMicros,
     };
   }
 

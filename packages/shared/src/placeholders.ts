@@ -256,7 +256,7 @@ export interface PromptBindingInput {
   key: string
   type?: string
   mapsTo?: string
-  slot?: number
+  slot?: number | null
 }
 
 export interface PromptBindingCapabilities {

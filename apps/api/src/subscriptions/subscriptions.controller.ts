@@ -15,6 +15,7 @@ import {
   type UpdateSubscriptionPlanInput,
 } from "@repo/shared";
 import { AuthGuard } from "../auth/auth.guard.js";
+import { EmailVerifiedGuard } from "../auth/email-verified.guard.js";
 import { RolesGuard } from "../auth/roles.guard.js";
 import { Roles } from "../auth/roles.guard.js";
 import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
@@ -56,17 +57,12 @@ export class SubscriptionsController {
 }
 
 @Controller("user/subscription")
-@UseGuards(AuthGuard)
+@UseGuards(AuthGuard, EmailVerifiedGuard)
 export class UserSubscriptionController {
   constructor(private readonly subscriptionsService: SubscriptionsService) {}
 
   @Get()
-  async getSubscription(@Req() req: { user: { id: string } }) {
-    return this.subscriptionsService.getUserSubscription(req.user.id);
-  }
-
-  @Post("grant-monthly")
-  async grantMonthlyCredits(@Req() req: { user: { id: string } }) {
-    return this.subscriptionsService.grantMonthlyCredits(req.user.id);
+  async getSubscription(@Req() req: { profile: { id: string } }) {
+    return this.subscriptionsService.getUserSubscription(req.profile.id);
   }
 }

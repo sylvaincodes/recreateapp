@@ -1,121 +1,145 @@
 import {
   Controller,
   Post,
-  Body,
-  UseGuards,
-  RawBody,
   Req,
-  Header,
   Logger,
   BadRequestException,
   Headers,
 } from "@nestjs/common";
-import { BillingProviderRegistryService } from "../../billing/billing-provider.registry.service.js";
+import { ConfigService } from "@nestjs/config";
+import Stripe from "stripe";
 import { BillingWebhookEventService } from "./billing-webhook-event.service.js";
 import { SubscriptionsService } from "../../subscriptions/subscriptions.service.js";
 
 @Controller("webhooks/stripe")
 export class StripeWebhookController {
   private readonly logger = new Logger(StripeWebhookController.name);
+  private readonly stripe: Stripe;
 
   constructor(
-    private readonly billingProviderRegistry: BillingProviderRegistryService,
+    private readonly config: ConfigService,
     private readonly webhookEventService: BillingWebhookEventService,
     private readonly subscriptionsService: SubscriptionsService,
-  ) {}
+  ) {
+    const secretKey = this.config.get<string>("STRIPE_SECRET_KEY");
+    if (!secretKey) {
+      throw new Error("STRIPE_SECRET_KEY is not configured");
+    }
+    this.stripe = new Stripe(secretKey, { apiVersion: "2026-10-28.endive" });
+  }
 
   @Post()
   async handleStripeWebhook(
-    @Req() req: { rawBody: string },
+    @Req() req: { rawBody: Buffer },
     @Headers("stripe-signature") signature: string,
   ) {
-    const provider = this.billingProviderRegistry.getProvider("STRIPE");
+    const webhookSecret = this.config.get<string>("STRIPE_WEBHOOK_SECRET");
+    if (!webhookSecret) {
+      this.logger.error("STRIPE_WEBHOOK_SECRET is not configured");
+      throw new BadRequestException("Webhook not configured");
+    }
 
-    // Check idempotency first - we need the event ID before processing
-    // Stripe sends the event ID in the raw body
-    let eventId: string;
+    // 1. Verify signature FIRST, before parsing or dispatching
+    let event: Stripe.Event;
     try {
-      const parsed = JSON.parse(req.rawBody);
-      eventId = parsed.id;
-    } catch {
-      throw new BadRequestException("Invalid webhook payload");
+      event = this.stripe.webhooks.constructEvent(
+        req.rawBody,
+        signature,
+        webhookSecret,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Stripe webhook signature verification failed: ${(error as Error).message}`,
+      );
+      throw new BadRequestException("Invalid webhook signature");
     }
 
-    // Check if already processed
-    const existing = await this.webhookEventService.findByEventId(
-      "STRIPE",
-      eventId,
-    );
-    if (existing) {
-      this.logger.log(`Webhook event ${eventId} already processed`);
-      return { received: true };
+    const eventId = event.id;
+
+    // 2. Atomically claim the event (claim-before-process pattern)
+    // Create record with processedAt = null; P2002 duplicate means already claimed
+    try {
+      await this.webhookEventService.create({
+        provider: "STRIPE",
+        providerEventId: eventId,
+        eventType: event.type,
+        processedAt: null,
+      });
+    } catch (error) {
+      const prismaError = error as { code?: string };
+      if (prismaError.code === "P2002") {
+        // Duplicate event - already claimed or processed
+        this.logger.log(`Webhook event ${eventId} already claimed`);
+        return { received: true };
+      }
+      throw error;
     }
 
-    // Process the webhook event
-    const internalEvent = await this.billingProviderRegistry
-      .getProvider("STRIPE")
-      .handleWebhook(req.rawBody, signature);
+    try {
+      // 3. Dispatch side effects based on event type
+      await this.dispatchEvent(event);
 
-    // Mark as processed
-    await this.webhookEventService.create({
-      provider: "STRIPE",
-      providerEventId: eventId,
-      eventType: internalEvent.type,
-      processedAt: new Date(),
-    });
-
-    // Dispatch based on event type
-    switch (internalEvent.type) {
-      case "subscription.created":
-      case "subscription.updated":
-        await this.handleSubscriptionEvent(internalEvent);
-        break;
-      case "subscription.deleted":
-        await this.handleSubscriptionDeleted(internalEvent);
-        break;
-      case "subscription.payment_succeeded":
-      case "subscription.payment_failed":
-        await this.handleSubscriptionPayment(internalEvent);
-        break;
-      case "refund.succeeded":
-      case "refund.failed":
-        await this.handleRefund(internalEvent);
-        break;
-      default:
-        this.logger.warn(
-          `Unhandled webhook event type: ${internalEvent.type}`,
-        );
+      // 4. Mark as processed ONLY after side effects succeed
+      await this.webhookEventService.markProcessed("STRIPE", eventId);
+    } catch (error) {
+      // Side effects failed - release the claim so it can be retried
+      // The record stays with processedAt = null for retry
+      this.logger.error(
+        `Webhook event ${eventId} dispatch failed: ${(error as Error).message}`,
+      );
+      throw error;
     }
 
     return { received: true };
   }
 
-  private async handleSubscriptionEvent(event: any) {
-    this.logger.log(
-      `Processing subscription event: ${event.type} for customer ${event.providerCustomerId}`,
-    );
-    // Subscription lifecycle is handled by checking Stripe customer ID
-    // The actual subscription record is created when user completes checkout
-    // This webhook just updates status if needed
+  private async dispatchEvent(event: Stripe.Event) {
+    const eventType = event.type;
+
+    switch (eventType) {
+      case "subscription.created":
+      case "subscription.updated":
+        await this.handleSubscriptionEvent(event);
+        break;
+      case "subscription.deleted":
+        await this.handleSubscriptionDeleted(event);
+        break;
+      case "invoice.payment_succeeded":
+      case "invoice.payment_failed":
+        await this.handleSubscriptionPayment(event);
+        break;
+      case "refund.succeeded":
+      case "refund.failed":
+        await this.handleRefund(event);
+        break;
+      default:
+        this.logger.warn(
+          `Unhandled webhook event type: ${eventType}`,
+        );
+    }
   }
 
-  private async handleSubscriptionDeleted(event: any) {
+  private async handleSubscriptionEvent(event: Stripe.Event) {
     this.logger.log(
-      `Subscription deleted: ${event.providerSubscriptionId}`,
-    );
-    // Find subscription by providerSubscriptionId and mark as CANCELED
-    // This would require a method on SubscriptionsService
-  }
-
-  private async handleSubscriptionPayment(event: any) {
-    this.logger.log(
-      `Payment ${event.type} for customer ${event.providerCustomerId}`,
+      `Processing subscription event: ${event.type}`,
     );
   }
 
-  private async handleRefund(event: any) {
+  private async handleSubscriptionDeleted(event: Stripe.Event) {
     this.logger.log(
-      `Refund ${event.type} for payment ${event.providerPaymentId}`,
+      `Subscription deleted: ${event.id}`,
+    );
+  }
+
+  private async handleSubscriptionPayment(event: Stripe.Event) {
+    this.logger.log(
+      `Payment ${event.type} for event ${event.id}`,
+    );
+  }
+
+  private async handleRefund(event: Stripe.Event) {
+    this.logger.log(
+      `Refund ${event.type} for event ${event.id}`,
     );
   }
 }

@@ -4,54 +4,53 @@ import {
   Headers,
   Req,
   Logger,
+  BadRequestException,
 } from "@nestjs/common";
 import { QStashVerificationService } from "./qstash-verification.service.js";
 import { GenerationProcessorService } from "../../generations/generation-processor.service.js";
-import { OutboxDispatcherService } from "../../outbox/outbox-dispatcher.service.js";
-
+import { ConfigService } from "@nestjs/config";
 
 @Controller("api/v1/webhooks/qstash")
 export class QStashController {
-
   private readonly logger = new Logger(QStashController.name);
+  private readonly callbackUrl: string;
 
   constructor(
     private readonly verification: QStashVerificationService,
-    private readonly outbox: OutboxDispatcherService,
     private readonly generations: GenerationProcessorService,
-  ) {}
+    private readonly config: ConfigService,
+  ) {
+    this.callbackUrl =
+      this.config.get<string>("QSTASH_CALLBACK_URL") ??
+      "http://localhost:4001/api/v1/webhooks/qstash";
+  }
 
   @Post()
   async handle(
     @Headers("upstash-signature") signature: string | undefined,
-    @Req() req: any,
+    @Req() req: { rawBody: Buffer },
   ) {
-    const body = req.body as Buffer | string;
+    const body = req.rawBody;
 
-    const verified = await this.verification.verify(signature, body);
-
-    if (!verified.valid) {
-      this.logger.warn("QStash webhook signature verification failed");
-      return { status: "rejected" };
-    }
+    // QStash uses JWT signatures verified via Receiver (not HMAC).
+    // The URL must match the destination QStash calls exactly.
+    await this.verification.verify(signature, body, this.callbackUrl);
 
     let payload: any;
     try {
-      payload = typeof verified.payload === "string" ? JSON.parse(verified.payload) : verified.payload;
+      payload =
+        typeof body === "string" ? JSON.parse(body) : JSON.parse(body.toString("utf8"));
     } catch {
       this.logger.warn("QStash webhook payload is not valid JSON");
-      return { status: "invalid_payload" };
+      throw new BadRequestException("Invalid payload");
     }
 
     const { jobType, generationId } = payload;
 
     if (!jobType) {
       this.logger.warn("QStash webhook missing jobType");
-      return { status: "missing_job_type" };
+      throw new BadRequestException("Missing job type");
     }
-
-    // Acknowledge delivery immediately (idempotent - OutboxEvent marks it as published)
-    // await this.outbox.markPublished(jobType, generationId);
 
     // Dispatch to the appropriate generation handler
     switch (jobType) {
@@ -77,4 +76,3 @@ export class QStashController {
     return { status: "ok" };
   }
 }
-

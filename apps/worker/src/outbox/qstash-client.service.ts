@@ -19,6 +19,11 @@ export class QStashClientService {
       return;
     }
 
+    const callbackUrl = this.config.get<string>(
+      "QSTASH_CALLBACK_URL",
+      "http://localhost:4001/api/v1/webhooks/qstash",
+    );
+
     const response = await fetch(`${this.url}/publish`, {
       method: "POST",
       headers: {
@@ -26,7 +31,7 @@ export class QStashClientService {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        url: `http://localhost:4001/api/v1/webhooks/qstash`,
+        url: callbackUrl,
         body: { jobType, ...payload },
         delay: 0,
       }),

@@ -1,9 +1,6 @@
-import { Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { PrismaService } from "../../prisma/prisma.service.js";
-import {
-  BillingProvider,
-  BillingWebhookEvent,
-} from "@repo/shared";
+import { BillingProvider } from "@repo/shared";
 
 @Injectable()
 export class BillingWebhookEventService {
@@ -27,14 +24,30 @@ export class BillingWebhookEventService {
     provider: BillingProvider;
     providerEventId: string;
     eventType: string;
-    processedAt: Date;
+    processedAt?: Date | null;
   }) {
     return this.prisma.billingWebhookEvent.create({
       data: {
         provider: data.provider,
         providerEventId: data.providerEventId,
         eventType: data.eventType,
-        processedAt: data.processedAt,
+        ...(data.processedAt !== undefined ? { processedAt: data.processedAt } : {}),
+      },
+    });
+  }
+
+  async markProcessed(
+    provider: BillingProvider,
+    providerEventId: string,
+  ) {
+    return this.prisma.billingWebhookEvent.updateMany({
+      where: {
+        provider,
+        providerEventId,
+        processedAt: null,
+      },
+      data: {
+        processedAt: new Date(),
       },
     });
   }

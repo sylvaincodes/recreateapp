@@ -91,9 +91,10 @@ export class TemplatesController {
   @Post()
   @ApiOperation({ summary: "Create template" })
   async create(
+    @Request() req: { profile: { id: string } },
     @Body(new ZodValidationPipe(createTemplateSchema)) dto: CreateTemplateInput,
   ) {
-    return this.templatesService.createTemplate(dto.createdBy || "system", dto);
+    return this.templatesService.createTemplate(req.profile.id, dto);
   }
 
   @Put(":id")
@@ -133,9 +134,9 @@ export class TemplatesController {
   })
   async createVersion(
     @Param("id", new ParseUUIDPipe()) id: string,
-    @Request() req: { profile: { authUserId: string } },
+    @Request() req: { profile: { id: string } },
   ) {
-    return this.templatesService.createNewVersion(id, req.profile.authUserId);
+    return this.templatesService.createNewVersion(id, req.profile.id);
   }
 
   @Post("pricing-preview")
@@ -169,7 +170,7 @@ export class TemplatesController {
       now: new Date(),
       resolution: settings.resolution ?? undefined,
       audio: settings.audio ?? undefined,
-      durationSeconds: settings.duration,
+      durationSeconds: settings.duration!,
       creditCostOverride: undefined,
     });
 
