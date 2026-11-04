@@ -2,57 +2,52 @@
 
 import { ApiError, api } from "@/lib/api"
 import { useRouter } from "next/navigation"
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import type { AdminGeneration } from "@repo/shared"
 import { GenerationsTable } from "@/components/modules/admin"
+import { Pagination } from "@/components/ui"
+import { useCursorPagination } from "@/lib/use-cursor-pagination"
 
-const DEFAULT_GENERATIONS: AdminGeneration[] = []
-
-type PageStatus = "loading" | "ready" | "error"
+type GenerationFilter = "ALL" | "COMPLETED" | "PROCESSING" | "FAILED"
 
 export default function AdminGenerationsPage() {
   const router = useRouter()
-  const [generations, setGenerations] = useState(DEFAULT_GENERATIONS)
-  const [status, setStatus] = useState<PageStatus>("loading")
-  const [retryKey, setRetryKey] = useState(0)
+  const [filter, setFilter] = useState<GenerationFilter>("ALL")
+
+  const fetchPage = useCallback(
+    ({ cursor, limit }: { cursor?: string; limit: number }) =>
+      api.admin.generations.getAll({
+        cursor,
+        limit,
+        status: filter === "ALL" ? undefined : filter,
+      }),
+    [filter],
+  )
+
+  const generations = useCursorPagination<AdminGeneration>({
+    fetchPage,
+    queryKey: filter,
+  })
 
   useEffect(() => {
-    let cancelled = false
-
-    api.admin.generations
-      .getAll()
-      .then((data) => {
-        if (cancelled) return
-        setGenerations(data || DEFAULT_GENERATIONS)
-        setStatus("ready")
-      })
-      .catch((error) => {
-        if (cancelled) return
-        if (error instanceof ApiError && error.status === 401) {
-          router.replace("/admin/login")
-          return
-        }
-        if (error instanceof ApiError && error.status === 403) {
-          router.replace("/")
-          return
-        }
-        setStatus("error")
-      })
-
-    return () => {
-      cancelled = true
+    const error = generations.error
+    if (!(error instanceof ApiError)) return
+    if (error.status === 401) {
+      router.replace("/admin/login")
+    } else if (error.status === 403) {
+      router.replace("/")
     }
-  }, [retryKey, router])
+  }, [generations.error, router])
 
-  if (status === "loading") {
+  if (generations.loading && generations.items.length === 0) {
     return (
       <div className="rounded-2xl border border-line bg-surface p-12 text-center">
-        <p className="font-display text-sm text-muted">Loading generations…</p>
+        <p className="font-display text-sm text-muted">Loading generations...</p>
       </div>
     )
   }
 
-  if (status === "error") {
+  if (generations.error && generations.items.length === 0) {
     return (
       <div className="rounded-2xl border border-line bg-surface p-8 text-center">
         <h1 className="font-display text-lg font-semibold text-foreground">
@@ -62,10 +57,7 @@ export default function AdminGenerationsPage() {
           Check that the API is running, then try again.
         </p>
         <button
-          onClick={() => {
-            setStatus("loading")
-            setRetryKey((key) => key + 1)
-          }}
+          onClick={generations.refresh}
           className="mt-5 rounded-full bg-accent px-5 py-2 text-sm font-semibold text-black transition-colors hover:bg-accent-dim"
         >
           Retry
@@ -74,5 +66,22 @@ export default function AdminGenerationsPage() {
     )
   }
 
-  return <GenerationsTable session={null} generations={generations} />
+  return (
+    <div className="space-y-6">
+      <GenerationsTable
+        session={null}
+        generations={generations.items}
+        filter={filter}
+        onFilterChange={setFilter}
+      />
+      <Pagination
+        page={generations.page}
+        hasPrevious={generations.hasPrevious}
+        hasNext={generations.hasNext}
+        loading={generations.loading}
+        onPrevious={generations.previous}
+        onNext={generations.next}
+      />
+    </div>
+  )
 }

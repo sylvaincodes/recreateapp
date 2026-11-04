@@ -13,10 +13,12 @@ import { ApiOperation } from "@nestjs/swagger";
 import { GenerationsService } from "./generations.service.js";
 import {
   generateVideoRequestSchema,
+  parseGenerationStatuses,
   type GenerateVideoRequestInput,
 } from "./generations.schemas.js";
 import { AuthGuard } from "../auth/auth.guard.js";
 import { Roles, RolesGuard } from "../auth/roles.guard.js";
+import { parsePagination } from "../common/pagination.js";
 import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
 
 @Controller("generations")
@@ -46,25 +48,31 @@ export class GenerationsController {
   @Get()
   @ApiOperation({ summary: "List current user's generations" })
   async list(
-    @Request() req: { profile: { authUserId: string } },
+    @Request() req: { profile: { id: string } },
     @Query("status") status?: string,
     @Query("limit") limit?: string,
     @Query("cursor") cursor?: string,
   ) {
-    return this.generations.getUserGenerations(req.profile.authUserId, {
-      status,
-      limit: limit ? parseInt(limit, 10) : 20,
-      cursor,
+    const pagination = parsePagination(limit, cursor, 20);
+    return this.generations.getUserGenerations(req.profile.id, {
+      statuses: parseGenerationStatuses(status),
+      ...pagination,
     });
+  }
+
+  @Get("summary")
+  @ApiOperation({ summary: "Get current user's generation summary" })
+  async summary(@Request() req: { profile: { id: string } }) {
+    return this.generations.getUserGenerationsSummary(req.profile.id);
   }
 
   @Get(":id")
   @ApiOperation({ summary: "Get a generation by ID" })
   async getById(
-    @Request() req: { profile: { authUserId: string } },
+    @Request() req: { profile: { id: string } },
     @Param("id", new ParseUUIDPipe()) id: string,
   ) {
-    return this.generations.getGeneration(id, req.profile.authUserId);
+    return this.generations.getGeneration(id, req.profile.id);
   }
 }
 
@@ -81,10 +89,10 @@ export class AdminGenerationsController {
     @Query("limit") limit?: string,
     @Query("cursor") cursor?: string,
   ) {
+    const pagination = parsePagination(limit, cursor, 20);
     return this.generations.getAllGenerations({
-      status,
-      limit: limit ? parseInt(limit, 10) : 50,
-      cursor,
+      statuses: parseGenerationStatuses(status),
+      ...pagination,
     });
   }
 }

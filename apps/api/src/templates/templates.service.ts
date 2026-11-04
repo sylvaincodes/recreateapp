@@ -5,8 +5,10 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { Prisma, type TemplateStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { AuditLogsService } from "../audit-logs/audit-logs.service.js";
+import { toCursorPage } from "../common/pagination.js";
 import {
   isReservedSlug,
   normalizeSlug,
@@ -14,9 +16,12 @@ import {
   validateTemplateBindings,
   type AdminTemplate,
   type AdminTemplateVersion,
+  type Category,
   type CreateTemplateInput,
   type CreditTierName,
   type ModelCapabilities,
+  type PaginatedAdminTemplates,
+  type PaginatedResponse,
   type PromptBindingInput,
   type PublishTemplateInput,
   type TemplateVersionState,
@@ -33,6 +38,26 @@ function isUniqueConstraintError(error: unknown): boolean {
     (error as { code?: string }).code === "P2002"
   );
 }
+
+const templateListInclude = {
+  category: true,
+  publishedVersion: {
+    include: {
+      inputs: true,
+      posterAsset: true,
+      previewAsset: true,
+      model: { include: { prices: true } },
+    },
+  },
+  draftVersion: {
+    include: {
+      inputs: true,
+      posterAsset: true,
+      previewAsset: true,
+      model: { include: { prices: true } },
+    },
+  },
+} satisfies Prisma.TemplateInclude;
 
 @Injectable()
 export class TemplatesService {
@@ -161,53 +186,100 @@ export class TemplatesService {
     return this.getTemplate(templateId);
   }
 
-  async getAllTemplates(): Promise<AdminTemplate[]> {
-    const templates = await this.prisma.template.findMany({
-      where: {},
-      include: {
-        publishedVersion: {
-          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
-        },
-        draftVersion: {
-          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
-        },
-        versions: {
-          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
-        },
-      },
-      orderBy: { createdAt: "desc" },
-    });
+  async getAllTemplates({
+    status,
+    search,
+    categoryId,
+    limit = 20,
+    cursor,
+  }: {
+    status?: TemplateStatus;
+    search?: string;
+    categoryId?: string;
+    limit?: number;
+    cursor?: string;
+  }): Promise<PaginatedAdminTemplates> {
+    const where = this.buildTemplateWhere({ status, search, categoryId });
 
-    return templates.map((template) => this.toAdminTemplate(template));
+    const [templates, statusGroups] = await Promise.all([
+      this.prisma.template.findMany({
+        where,
+        include: templateListInclude,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: limit + 1,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      }),
+      this.prisma.template.groupBy({
+        by: ["status"],
+        _count: { _all: true },
+      }),
+    ]);
+
+    const page = toCursorPage(templates, limit);
+    const counts: Partial<Record<TemplateStatus, number>> = {};
+    for (const group of statusGroups) {
+      counts[group.status] = group._count._all;
+    }
+
+    return {
+      items: page.items.map((template) => this.toAdminTemplate(template)),
+      nextCursor: page.nextCursor,
+      counts,
+    };
   }
 
-  async getAllPublishedTemplates(): Promise<AdminTemplate[]> {
-    const templates = await this.prisma.template.findMany({
-      where: {
-        status: "PUBLISHED",
-        publishedVersionId: { not: null },
-      },
-      include: {
-        publishedVersion: {
-          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
-        },
-        draftVersion: {
-          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
-        },
-        versions: {
-          include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
-        },
-      },
-      orderBy: { createdAt: "desc" },
+  async getAllPublishedTemplates({
+    search,
+    categoryId,
+    limit = 20,
+    cursor,
+  }: {
+    search?: string;
+    categoryId?: string;
+    limit?: number;
+    cursor?: string;
+  }): Promise<PaginatedResponse<AdminTemplate>> {
+    const where = this.buildTemplateWhere({
+      search,
+      categoryId,
+      publishedOnly: true,
     });
 
-    return templates.map((template) => this.toAdminTemplate(template));
+    const templates = await this.prisma.template.findMany({
+      where,
+      include: templateListInclude,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: limit + 1,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
+
+    const page = toCursorPage(templates, limit);
+    return {
+      items: page.items.map((template) => this.toAdminTemplate(template)),
+      nextCursor: page.nextCursor,
+    };
+  }
+
+  async getPublishedCategories(): Promise<Category[]> {
+    return this.prisma.category.findMany({
+      where: {
+        templates: {
+          some: {
+            status: "PUBLISHED",
+            publishedVersionId: { not: null },
+          },
+        },
+      },
+      orderBy: [{ sortOrder: "asc" }, { name: "asc" }],
+      select: { id: true, slug: true, name: true },
+    });
   }
 
   async getTemplateBySlug(slug: string): Promise<AdminTemplate> {
     const template = await this.prisma.template.findUnique({
       where: { slug },
       include: {
+        category: true,
         publishedVersion: {
           include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
         },
@@ -235,6 +307,7 @@ export class TemplatesService {
     const template = await this.prisma.template.findUnique({
       where: { id },
       include: {
+        category: true,
         publishedVersion: {
           include: { inputs: true, posterAsset: true, previewAsset: true, model: { include: { prices: true } } },
         },
@@ -493,6 +566,7 @@ export class TemplatesService {
     const template = await this.prisma.template.findUnique({
       where: { id },
       include: {
+        category: true,
         publishedVersion: { include: { inputs: true } },
       },
     });
@@ -758,6 +832,45 @@ export class TemplatesService {
     });
   }
 
+  private buildTemplateWhere({
+    status,
+    search,
+    categoryId,
+    publishedOnly = false,
+  }: {
+    status?: TemplateStatus;
+    search?: string;
+    categoryId?: string;
+    publishedOnly?: boolean;
+  }): Prisma.TemplateWhereInput {
+    const query = search?.trim();
+
+    return {
+      ...(publishedOnly
+        ? { status: "PUBLISHED" as const, publishedVersionId: { not: null } }
+        : {}),
+      ...(status ? { status } : {}),
+      ...(categoryId ? { categoryId } : {}),
+      ...(query
+        ? {
+            OR: [
+              { slug: { contains: query, mode: "insensitive" } },
+              {
+                publishedVersion: {
+                  is: { name: { contains: query, mode: "insensitive" } },
+                },
+              },
+              {
+                draftVersion: {
+                  is: { name: { contains: query, mode: "insensitive" } },
+                },
+              },
+            ],
+          }
+        : {}),
+    };
+  }
+
   private toAdminTemplate(template: any): AdminTemplate {
     const activeVersion =
       template.publishedVersion ??
@@ -769,6 +882,13 @@ export class TemplatesService {
       id: template.id,
       slug: template.slug,
       categoryId: template.categoryId,
+      category: template.category
+        ? {
+            id: template.category.id,
+            slug: template.category.slug,
+            name: template.category.name,
+          }
+        : null,
       status: template.status,
       featured: template.featured,
       publishedVersionId: template.publishedVersionId,

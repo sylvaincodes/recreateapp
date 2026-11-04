@@ -1,7 +1,11 @@
 "use client"
 
 import Link from "next/link"
-import type { AdminGeneration, AdminTemplate } from "@repo/shared"
+import type {
+  AdminGeneration,
+  AdminTemplate,
+  GenerationSummary,
+} from "@repo/shared"
 import {
   Activity,
   CheckCircle2,
@@ -16,6 +20,7 @@ import { formatDate, isActiveGeneration } from "./utils"
 
 interface OverviewProps {
   credits: number
+  summary: GenerationSummary | null
   generations: AdminGeneration[]
   templates: AdminTemplate[]
 }
@@ -56,13 +61,22 @@ function StatCard({
   )
 }
 
-export function Overview({ credits, generations, templates }: OverviewProps) {
-  const completed = generations.filter(
-    (generation) => generation.status?.toUpperCase() === "COMPLETED",
-  ).length
-  const active = generations.filter((generation) =>
-    isActiveGeneration(generation.status),
-  ).length
+export function Overview({
+  credits,
+  summary,
+  generations,
+  templates,
+}: OverviewProps) {
+  const completed =
+    summary?.completed ??
+    generations.filter(
+      (generation) => generation.status?.toUpperCase() === "COMPLETED",
+    ).length
+  const active =
+    summary?.active ??
+    generations.filter((generation) =>
+      isActiveGeneration(generation.status),
+    ).length
   const recentGenerations = [...generations]
     .sort(
       (a, b) =>
@@ -104,7 +118,7 @@ export function Overview({ credits, generations, templates }: OverviewProps) {
         />
         <StatCard
           label="Videos"
-          value={generations.length}
+          value={summary?.total ?? generations.length}
           detail="Total generations created"
           icon={<Clapperboard className="h-5 w-5" />}
         />
@@ -222,7 +236,8 @@ export function Overview({ credits, generations, templates }: OverviewProps) {
                       {templateName(template)}
                     </p>
                     <p className="mt-1 font-mono text-[10px] uppercase tracking-wider text-faint">
-                      {template.activeVersion?.settingsJson?.category ||
+                      {template.category?.name ||
+                        template.activeVersion?.settingsJson?.category ||
                         "Template"}
                     </p>
                   </div>

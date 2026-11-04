@@ -412,6 +412,8 @@ model Template {
   isFreeEligible   Boolean           @default(false)
 
   @@index([status, createdAt])
+  @@index([createdAt, id])
+  @@index([categoryId, createdAt])
 }
 
 // ============================================================================
@@ -513,7 +515,9 @@ model Generation {
   completedAt    DateTime?
 
   @@index([userId, createdAt])
+  @@index([userId, status, createdAt])
   @@index([status, createdAt])
+  @@index([createdAt, id])
   @@index([idempotencyKey])
   @@unique([outputAssetId])
 }

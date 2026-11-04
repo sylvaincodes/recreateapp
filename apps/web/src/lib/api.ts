@@ -12,9 +12,12 @@ import type {
   CreateSubscriptionPlanInput,
   CreateTemplateInput,
   GenerateVideoRequestDto,
+  GenerationSummary,
   CreditGrant,
   CreditPack,
   ModelPrice,
+  PaginatedAdminTemplates,
+  PaginatedResponse,
   PricingPreviewRequest,
   PricingPreviewResponse,
   PlatformPricingSettings,
@@ -253,6 +256,25 @@ function getMe() {
   return apiRequestWithCache<Me>("/users/me")
 }
 
+export interface PaginationParams {
+  limit?: number
+  cursor?: string
+  status?: string
+  search?: string
+  categoryId?: string
+}
+
+function withQuery(path: string, params: PaginationParams = {}): string {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") {
+      search.set(key, String(value))
+    }
+  }
+  const query = search.toString()
+  return query ? `${path}?${query}` : path
+}
+
 export const api = {
   me: getMe,
   signOut: () => {
@@ -261,8 +283,11 @@ export const api = {
   },
   admin: {
     stats: () => apiRequestWithCache<AdminStats>("/admin/stats"),
-      templates: {
-      getAll: () => apiRequestWithCache<AdminTemplate[]>("/admin/templates"),
+    templates: {
+      getAll: (params?: PaginationParams) =>
+        apiRequestWithCache<PaginatedAdminTemplates>(
+          withQuery("/admin/templates", params),
+        ),
       getById: (id: string) =>
         apiRequestWithCache<AdminTemplate>(`/admin/templates/${id}`),
       create: (data: CreateTemplateInput) =>
@@ -423,7 +448,10 @@ export const api = {
       getAll: () => apiRequestWithCache<Category[]>("/admin/categories"),
     },
     generations: {
-      getAll: () => apiRequestWithCache<AdminGeneration[]>("/admin/generations"),
+      getAll: (params?: PaginationParams) =>
+        apiRequestWithCache<PaginatedResponse<AdminGeneration>>(
+          withQuery("/admin/generations", params),
+        ),
     },
     accounts: {
       getAll: () => apiRequestWithCache<AdminUser[]>("/admin/accounts"),
@@ -431,7 +459,11 @@ export const api = {
     me: getMe,
   },
   templates: {
-    getAll: () => apiRequestWithCache<AdminTemplate[]>("/templates"),
+    getAll: (params?: PaginationParams) =>
+      apiRequestWithCache<PaginatedResponse<AdminTemplate>>(
+        withQuery("/templates", params),
+      ),
+    getCategories: () => apiRequestWithCache<Category[]>("/templates/categories"),
     getBySlug: (slug: string) =>
       apiRequestWithCache<AdminTemplate>(`/templates/${slug}`),
   },
@@ -441,7 +473,12 @@ export const api = {
         method: "POST",
         body: JSON.stringify(data),
       }),
-    getAll: () => apiRequestWithCache<AdminGeneration[]>("/generations"),
+    getAll: (params?: PaginationParams) =>
+      apiRequestWithCache<PaginatedResponse<AdminGeneration>>(
+        withQuery("/generations", params),
+      ),
+    getSummary: () =>
+      apiRequestWithCache<GenerationSummary>("/generations/summary"),
     getById: (id: string) =>
       apiRequestWithCache<AdminGeneration>(`/generations/${id}`),
   },

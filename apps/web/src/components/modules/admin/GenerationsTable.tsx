@@ -6,20 +6,18 @@ import type { AdminGeneration, AdminSession } from "@repo/shared"
 interface GenerationsTableProps {
   session: AdminSession | null
   generations: AdminGeneration[]
+  filter: "ALL" | "COMPLETED" | "PROCESSING" | "FAILED"
+  onFilterChange: (
+    filter: "ALL" | "COMPLETED" | "PROCESSING" | "FAILED",
+  ) => void
 }
 
-export function GenerationsTable({ generations }: GenerationsTableProps) {
-  const [filter, setFilter] = useState<"ALL" | "COMPLETED" | "PROCESSING" | "FAILED">("ALL")
+export function GenerationsTable({
+  generations,
+  filter,
+  onFilterChange,
+}: GenerationsTableProps) {
   const [selectedVideo, setSelectedVideo] = useState<string | null>(null)
-
-  const filteredGenerations = generations.filter((g) => {
-    if (filter === "COMPLETED") return g.status === "COMPLETED"
-    if (filter === "FAILED") return g.status === "FAILED"
-    if (filter === "PROCESSING") {
-      return ["QUEUED", "VALIDATING", "SUBMITTED", "PROCESSING", "DOWNLOADING"].includes(g.status)
-    }
-    return true
-  })
 
   return (
     <div className="space-y-8 pb-16">
@@ -41,7 +39,7 @@ export function GenerationsTable({ generations }: GenerationsTableProps) {
         {(["ALL", "COMPLETED", "PROCESSING", "FAILED"] as const).map((tab) => (
           <button
             key={tab}
-            onClick={() => setFilter(tab)}
+            onClick={() => onFilterChange(tab)}
             className={`rounded-full px-4 py-1.5 font-mono text-xs uppercase tracking-wider font-semibold transition-colors ${
               filter === tab
                 ? "bg-surface-2 text-foreground border border-line-strong"
@@ -53,7 +51,7 @@ export function GenerationsTable({ generations }: GenerationsTableProps) {
         ))}
       </div>
 
-      {filteredGenerations.length === 0 ? (
+      {generations.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-line p-12 text-center text-sm text-muted">
           No generations found for filter &quot;{filter}&quot;.
         </div>
@@ -71,9 +69,9 @@ export function GenerationsTable({ generations }: GenerationsTableProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-line text-sm">
-              {filteredGenerations.map((g) => {
+              {generations.map((g) => {
                 const date = g.createdAt ? new Date(g.createdAt).toLocaleString() : "-"
-                const outputSrc = g.outputAsset?.storageKey
+                const outputSrc = g.outputUrl ?? g.outputAsset?.storageKey
 
                 return (
                   <tr key={g.id} className="hover:bg-surface-2/40 transition-colors">

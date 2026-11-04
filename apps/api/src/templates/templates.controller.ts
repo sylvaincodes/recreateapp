@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -7,6 +8,7 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
   Request,
   UseGuards
 } from "@nestjs/common";
@@ -19,16 +21,37 @@ import {
   type CreateTemplateInput,
   type PricingPreviewRequest,
   type PublishTemplateInput,
+  type TemplateStatus,
   type UpdateTemplateInput,
 } from "@repo/shared";
 import { AuthGuard } from "../auth/auth.guard.js";
 import { Roles, RolesGuard } from "../auth/roles.guard.js";
+import { parsePagination } from "../common/pagination.js";
 import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
 import { MarkupOverridesService } from "../markup-overrides/markup-overrides.service.js";
 import { PricingSettingsService } from "../pricing-settings/pricing-settings.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { TemplatesService } from "./templates.service.js";
 import { resolvePricingSnapshot } from "@repo/shared";
+
+const templateStatuses = new Set<TemplateStatus>([
+  "DRAFT",
+  "TESTING",
+  "PUBLISHED",
+  "ARCHIVED",
+]);
+
+function parseTemplateStatus(value?: string): TemplateStatus | undefined {
+  if (!value || value === "ALL") {
+    return undefined;
+  }
+
+  if (!templateStatuses.has(value as TemplateStatus)) {
+    throw new BadRequestException(`Invalid template status "${value}"`);
+  }
+
+  return value as TemplateStatus;
+}
 
 @Controller("admin/templates")
 @UseGuards(AuthGuard, RolesGuard)
@@ -43,8 +66,20 @@ export class TemplatesController {
 
   @Get()
   @ApiOperation({ summary: "List all templates" })
-  async getAll() {
-    return this.templatesService.getAllTemplates();
+  async getAll(
+    @Query("status") status?: string,
+    @Query("search") search?: string,
+    @Query("categoryId") categoryId?: string,
+    @Query("limit") limit?: string,
+    @Query("cursor") cursor?: string,
+  ) {
+    const pagination = parsePagination(limit, cursor, 20);
+    return this.templatesService.getAllTemplates({
+      status: parseTemplateStatus(status),
+      search,
+      categoryId,
+      ...pagination,
+    });
   }
 
   @Get(":id")

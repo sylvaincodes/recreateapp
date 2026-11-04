@@ -14,6 +14,11 @@ are JSON. Money is integer cents or micro-USD. Dates are ISO 8601 strings.
 Role requirements are shown as `ADMIN`, `EDITOR` (`ADMIN` or `TEMPLATE_EDITOR`), or `USER`
 (any authenticated profile).
 
+Paginated list endpoints return `{ "items": [...], "nextCursor": "uuid" | null }`. Pass
+`limit` (1-100) and the previous response's `nextCursor` as `cursor` for the next page.
+Status filters accept comma-separated values where noted; admin generation filters also
+accept `ACTIVE` and `FAILED` aliases.
+
 ## Health and utility
 
 | Method | Path | Role | Notes |
@@ -29,11 +34,12 @@ Role requirements are shown as `ADMIN`, `EDITOR` (`ADMIN` or `TEMPLATE_EDITOR`),
 
 ## Public templates
 
-Both routes require authentication.
+All three routes require authentication.
 
 | Method | Path | Role | Notes |
 | --- | --- | --- | --- |
-| GET | `/api/v1/templates` | USER | List published templates |
+| GET | `/api/v1/templates` | USER | List published templates; query `search`, `categoryId`, `limit`, `cursor` |
+| GET | `/api/v1/templates/categories` | USER | List categories that contain published templates |
 | GET | `/api/v1/templates/:slug` | USER | Get a published template by slug |
 
 ## Generations
@@ -42,6 +48,7 @@ Both routes require authentication.
 | --- | --- | --- | --- |
 | POST | `/api/v1/generations` | USER | Create a generation and reserve credits |
 | GET | `/api/v1/generations` | USER | List current user's generations; query `status`, `limit`, `cursor` |
+| GET | `/api/v1/generations/summary` | USER | Return `total`, `completed`, `active`, `failed`, and `creditsUsed` |
 | GET | `/api/v1/generations/:id` | USER | Get one generation owned by the caller |
 | GET | `/api/v1/admin/generations` | ADMIN | List all generations; query `status`, `limit`, `cursor` |
 
@@ -175,7 +182,7 @@ All routes require `ADMIN` or `TEMPLATE_EDITOR`.
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/api/v1/admin/templates` | List all templates |
+| GET | `/api/v1/admin/templates` | List templates; query `status`, `search`, `categoryId`, `limit`, `cursor`; response includes global `counts` by status |
 | GET | `/api/v1/admin/templates/:id` | Get a template with versions |
 | POST | `/api/v1/admin/templates` | Create a template and initial version |
 | PUT | `/api/v1/admin/templates/:id` | Update a draft template |
@@ -235,7 +242,6 @@ Presign request fields: `fileName`, `contentType`, `kind` (`source_video`, `prev
 | --- | --- | --- |
 | GET | `/api/v1/admin/stats` | Counts and recent activity |
 | GET | `/api/v1/admin/accounts` | List accounts |
-| GET | `/api/v1/admin/generations` | List generations (legacy admin route) |
 
 ## Webhooks
 

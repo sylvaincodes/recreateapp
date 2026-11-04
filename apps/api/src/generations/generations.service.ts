@@ -21,6 +21,7 @@ import { ModelsService } from "../models/models.service.js";
 import { PricingSettingsService } from "../pricing-settings/pricing-settings.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { StorageService } from "../storage/storage.service.js";
+import { toCursorPage } from "../common/pagination.js";
 
 const FAL_POLL_INTERVAL_MS = 3000;
 const FAL_MAX_POLL_ATTEMPTS = 200; // ~6 minutes
@@ -246,32 +247,26 @@ export class GenerationsService {
       throw new ForbiddenException("Not authorized to view this generation");
     }
 
-    if (generation.outputAsset) {
-      try {
-        (generation as any).outputUrl = this.storage.publicUrlForKey(
-          generation.outputAsset.storageKey,
-        );
-      } catch {
-        // R2 not configured: omit output URL rather than breaking the response
-      }
-    }
-
-    return generation;
+    return this.toGenerationResponse(generation);
   }
 
   async getUserGenerations(
     userId: string,
-    { status, limit = 20, cursor }: { status?: string; limit?: number; cursor?: string },
+    {
+      statuses,
+      limit = 20,
+      cursor,
+    }: { statuses?: GenerationStatus[]; limit?: number; cursor?: string },
   ) {
     const where: Prisma.GenerationWhereInput = { userId };
-    if (status) {
-      where.status = status as GenerationStatus;
+    if (statuses && statuses.length > 0) {
+      where.status = { in: statuses };
     }
 
-    return this.prisma.generation.findMany({
+    const rows = await this.prisma.generation.findMany({
       where,
-      orderBy: { createdAt: "desc" },
-      take: limit,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: limit + 1,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       include: {
         outputAsset: true,
@@ -285,33 +280,107 @@ export class GenerationsService {
         },
       },
     });
+
+    const page = toCursorPage(rows, limit);
+    return {
+      items: page.items.map((generation) => this.toGenerationResponse(generation)),
+      nextCursor: page.nextCursor,
+    };
+  }
+
+  async getUserGenerationsSummary(userId: string) {
+    const [total, completed, failed, active, credits] = await Promise.all([
+      this.prisma.generation.count({ where: { userId } }),
+      this.prisma.generation.count({
+        where: { userId, status: "COMPLETED" },
+      }),
+      this.prisma.generation.count({
+        where: { userId, status: { in: ["FAILED", "CANCELLED"] } },
+      }),
+      this.prisma.generation.count({
+        where: {
+          userId,
+          status: {
+            in: [
+              "QUEUED",
+              "SUBMITTING",
+              "AMBIGUOUS_SUBMISSION",
+              "PROCESSING",
+              "FINALIZING",
+            ],
+          },
+        },
+      }),
+      this.prisma.generation.aggregate({
+        where: { userId },
+        _sum: { creditsSpent: true },
+      }),
+    ]);
+
+    return {
+      total,
+      completed,
+      active,
+      failed,
+      creditsUsed: credits._sum.creditsSpent ?? 0,
+    };
   }
 
   async getAllGenerations({
-    status,
-    limit = 50,
+    statuses,
+    limit = 20,
     cursor,
-  }: { status?: string; limit?: number; cursor?: string }) {
+  }: { statuses?: GenerationStatus[]; limit?: number; cursor?: string }) {
     const where: Prisma.GenerationWhereInput = {};
-    if (status) {
-      where.status = status as GenerationStatus;
+    if (statuses && statuses.length > 0) {
+      where.status = { in: statuses };
     }
 
-    return this.prisma.generation.findMany({
+    const rows = await this.prisma.generation.findMany({
       where,
-      orderBy: { createdAt: "desc" },
-      take: limit,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: limit + 1,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       include: {
         outputAsset: true,
-        user: { select: { id: true, email: true } },
+        user: { select: { id: true, email: true, role: true } },
         template: { select: { id: true, slug: true } },
         templateVersion: {
           select: { name: true, modelId: true, durationSec: true },
         },
       },
     });
+
+    const page = toCursorPage(rows, limit);
+    return {
+      items: page.items.map((generation) => this.toGenerationResponse(generation)),
+      nextCursor: page.nextCursor,
+    };
   }
+
+  private toGenerationResponse(generation: any) {
+    let outputUrl: string | null = null;
+
+    if (generation.outputAsset?.storageKey) {
+      try {
+        outputUrl = this.storage.publicUrlForKey(generation.outputAsset.storageKey);
+      } catch {
+        outputUrl = null;
+      }
+    }
+
+    return {
+      ...generation,
+      outputUrl,
+      templateVersion: generation.templateVersion
+        ? {
+            ...generation.templateVersion,
+            durationSeconds: generation.templateVersion.durationSec,
+          }
+        : null,
+    };
+  }
+
 
 
   private async processGeneration(generationId: string) {

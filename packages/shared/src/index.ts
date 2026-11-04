@@ -595,6 +595,11 @@ export interface AdminTemplate {
   id: string;
   slug: string;
   categoryId?: string | null;
+  category?: {
+    id: string;
+    slug: string;
+    name: string;
+  } | null;
   status: TemplateStatus;
   featured?: boolean;
   publishedVersionId?: string | null;
@@ -606,6 +611,23 @@ export interface AdminTemplate {
   versions?: AdminTemplateVersion[];
   generationCount?: number;
   accessLevel: AccessLevel;
+}
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  nextCursor: string | null;
+}
+
+export interface PaginatedAdminTemplates extends PaginatedResponse<AdminTemplate> {
+  counts: Partial<Record<TemplateStatus, number>>;
+}
+
+export interface GenerationSummary {
+  total: number;
+  completed: number;
+  active: number;
+  failed: number;
+  creditsUsed: number;
 }
 
 export interface AdminStats {

@@ -1,12 +1,17 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import type { AdminGeneration, AdminTemplate } from "@repo/shared"
+import type {
+  AdminGeneration,
+  AdminTemplate,
+  GenerationSummary,
+} from "@repo/shared"
 import { api } from "@/lib/api"
 import { Overview } from "@/components/modules/dashboard"
 
 export default function DashboardPage() {
   const [credits, setCredits] = useState(0)
+  const [summary, setSummary] = useState<GenerationSummary | null>(null)
   const [generations, setGenerations] = useState<AdminGeneration[]>([])
   const [templates, setTemplates] = useState<AdminTemplate[]>([])
 
@@ -15,21 +20,27 @@ export default function DashboardPage() {
 
     Promise.allSettled([
       api.credits.getBalance(),
-      api.generations.getAll(),
-      api.templates.getAll(),
-    ]).then(([balanceResult, generationsResult, templatesResult]) => {
-      if (cancelled) return
+      api.generations.getSummary(),
+      api.generations.getAll({ limit: 5 }),
+      api.templates.getAll({ limit: 3 }),
+    ]).then(
+      ([balanceResult, summaryResult, generationsResult, templatesResult]) => {
+        if (cancelled) return
 
-      if (balanceResult.status === "fulfilled") {
-        setCredits(balanceResult.value?.balance ?? 0)
-      }
-      if (generationsResult.status === "fulfilled") {
-        setGenerations((generationsResult.value as AdminGeneration[]) ?? [])
-      }
-      if (templatesResult.status === "fulfilled") {
-        setTemplates((templatesResult.value as AdminTemplate[]) ?? [])
-      }
-    })
+        if (balanceResult.status === "fulfilled") {
+          setCredits(balanceResult.value?.balance ?? 0)
+        }
+        if (summaryResult.status === "fulfilled") {
+          setSummary(summaryResult.value)
+        }
+        if (generationsResult.status === "fulfilled") {
+          setGenerations(generationsResult.value.items ?? [])
+        }
+        if (templatesResult.status === "fulfilled") {
+          setTemplates(templatesResult.value.items ?? [])
+        }
+      },
+    )
 
     return () => {
       cancelled = true
@@ -39,6 +50,7 @@ export default function DashboardPage() {
   return (
     <Overview
       credits={credits}
+      summary={summary}
       generations={generations}
       templates={templates}
     />

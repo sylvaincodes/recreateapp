@@ -18,6 +18,7 @@ Risks:
   unverified users may generate.
 - There is no token revocation list beyond Neon Auth's own session handling.
 - There is no rate limiting on authentication-adjacent endpoints.
+- User can sign up with multiple account from same IP address.
 
 ## Authorization
 

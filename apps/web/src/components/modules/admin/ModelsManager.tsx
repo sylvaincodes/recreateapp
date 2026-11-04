@@ -14,6 +14,8 @@ import type {
   UpdatePriceInput,
 } from "@repo/shared"
 import { ApiError, api } from "@/lib/api"
+import { useId, useRef } from "react"
+import { createPortal } from "react-dom"
 
 interface ModelFormState {
   displayName: string
@@ -919,23 +921,11 @@ export function ModelsManager() {
                         {capabilities.sourceVideoIsArray ? "[]" : ""}
                       </td>
                       <td className="px-5 py-4">
-                        <div className="flex flex-wrap gap-1">
-                          {aspectRatios.length > 0 && (
-                            <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-muted">
-                              {aspectRatios.join(" / ")}
-                            </span>
-                          )}
-                          {resolutions.length > 0 && (
-                            <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-muted">
-                              {resolutions.join(" / ")}
-                            </span>
-                          )}
-                          {durations.length > 0 && (
-                            <span className="rounded bg-surface-2 px-2 py-0.5 font-mono text-[10px] text-muted">
-                              {durations.join(" / ")}s
-                            </span>
-                          )}
-                        </div>
+                         <OptionsCell
+    aspectRatios={aspectRatios}
+    resolutions={resolutions}
+    durations={durations}
+  />
                       </td>
                       <td className="px-5 py-4">
                         <button
@@ -1329,5 +1319,92 @@ function Field({
       </span>
       {children}
     </label>
+  )
+}
+
+function OptionsCell({
+  aspectRatios,
+  resolutions,
+  durations,
+}: {
+  aspectRatios: Array<string | number>
+  resolutions: Array<string | number>
+  durations: Array<string | number>
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const tooltipId = useId()
+  const [pos, setPos] = useState<{ top: number; left: number; above: boolean } | null>(null)
+
+  const groups = [
+    { label: "Aspect ratios", items: aspectRatios.map(String) },
+    { label: "Resolutions", items: resolutions.map(String) },
+    { label: "Durations", items: durations.map((d) => `${d}s`) },
+  ].filter((group) => group.items.length > 0)
+
+  const show = () => {
+    const rect = ref.current?.getBoundingClientRect()
+    if (!rect) return
+    const above = rect.bottom > window.innerHeight - 180
+    setPos({ top: above ? rect.top - 8 : rect.bottom + 8, left: rect.left, above })
+  }
+  const hide = () => setPos(null)
+
+  // Close on scroll so the popover never floats away from its cell
+  useEffect(() => {
+    if (!pos) return
+    window.addEventListener("scroll", hide, true)
+    return () => window.removeEventListener("scroll", hide, true)
+  }, [pos])
+
+  if (groups.length === 0) return <span className="text-faint">-</span>
+
+  const summary = groups
+    .map((g) => (g.items.length > 1 ? `${g.items[0]} +${g.items.length - 1}` : g.items[0]))
+    .join(" · ")
+
+  return (
+    <>
+      <div
+        ref={ref}
+        tabIndex={0}
+        aria-describedby={pos ? tooltipId : undefined}
+        onMouseEnter={show}
+        onMouseLeave={hide}
+        onFocus={show}
+        onBlur={hide}
+        onKeyDown={(event) => event.key === "Escape" && hide()}
+        className="max-w-[220px] cursor-default truncate whitespace-nowrap rounded bg-surface-2 px-2 py-1 font-mono text-[10px] text-muted outline-none focus-visible:ring-1 focus-visible:ring-accent"
+      >
+        {summary}
+      </div>
+
+      {pos &&
+        createPortal(
+          <div
+            id={tooltipId}
+            role="tooltip"
+            style={{
+              position: "fixed",
+              top: pos.top,
+              left: pos.left,
+              transform: pos.above ? "translateY(-100%)" : undefined,
+              zIndex: 50,
+            }}
+            className="min-w-48 space-y-2 rounded-xl border border-line-strong bg-surface-2 p-3 shadow-xl"
+          >
+            {groups.map((group) => (
+              <div key={group.label}>
+                <p className="font-mono text-[10px] uppercase tracking-wider text-faint">
+                  {group.label}
+                </p>
+                <p className="mt-0.5 font-mono text-xs text-foreground">
+                  {group.items.join(", ")}
+                </p>
+              </div>
+            ))}
+          </div>,
+          document.body,
+        )}
+    </>
   )
 }

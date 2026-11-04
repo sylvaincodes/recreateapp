@@ -101,6 +101,12 @@ published template creates a new draft version rather than mutating the publishe
 Generation statuses: `QUEUED`, `SUBMITTING`, `AMBIGUOUS_SUBMISSION`, `PROCESSING`,
 `FINALIZING`, `COMPLETED`, `FAILED`, `CANCELLED`.
 
+List queries use composite indexes aligned with cursor pagination:
+`Generation(userId, createdAt)`, `Generation(userId, status, createdAt)`,
+`Generation(status, createdAt)`, and `Generation(createdAt, id)`. Templates use
+`Template(status, createdAt)`, `Template(categoryId, createdAt)`, and
+`Template(createdAt, id)`.
+
 Important columns:
 
 - `creditsReserved` - amount held at creation.

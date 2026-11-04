@@ -1,6 +1,5 @@
 import { Injectable } from "@nestjs/common";
 import type {
-  AdminGeneration,
   AdminStats,
   AdminUser,
 } from "@repo/shared";
@@ -118,35 +117,5 @@ export class AdminService {
       generationsCount: 0,
       uploadsCount: 0,
     }));
-  }
-
-  async getGenerations(): Promise<AdminGeneration[]> {
-    return this.prisma.generation.findMany({
-      take: 50,
-      orderBy: { createdAt: "desc" },
-      include: {
-        outputAsset: true,
-        user: { select: { id: true, email: true, role: true } },
-        template: { select: { id: true, slug: true } },
-        templateVersion: {
-          select: {
-            name: true,
-            modelId: true,
-            durationSec: true,
-            creditCost: true,
-          },
-        },
-      },
-    }).then((generations) =>
-      generations.map((gen) => ({
-        ...gen,
-        templateVersion: gen.templateVersion
-          ? {
-              ...gen.templateVersion,
-              durationSeconds: gen.templateVersion.durationSec,
-            }
-          : null,
-      })),
-    );
   }
 }

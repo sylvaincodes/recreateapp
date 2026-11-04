@@ -1,8 +1,7 @@
 "use client"
 
-import { useMemo, useState } from "react"
 import Link from "next/link"
-import type { AdminGeneration } from "@repo/shared"
+import type { AdminGeneration, GenerationSummary } from "@repo/shared"
 import { Clapperboard, Download, Film } from "lucide-react"
 import { EmptyState } from "./EmptyState"
 import { GenerationStatusBadge } from "./StatusBadge"
@@ -27,32 +26,42 @@ function matchesFilter(generation: AdminGeneration, filter: Filter) {
 
 export function GenerationsList({
   generations,
+  summary,
+  filter,
+  onFilterChange,
 }: {
   generations: AdminGeneration[]
+  summary: GenerationSummary | null
+  filter: Filter
+  onFilterChange: (filter: Filter) => void
 }) {
-  const [filter, setFilter] = useState<Filter>("ALL")
+  const total = summary?.total ?? generations.length
+  const completed =
+    summary?.completed ??
+    generations.filter(
+      (generation) => generation.status?.toUpperCase() === "COMPLETED",
+    ).length
+  const creditsUsed =
+    summary?.creditsUsed ??
+    generations.reduce(
+      (amount, generation) => amount + (generation.creditsSpent || 0),
+      0,
+    )
 
-  const sorted = useMemo(
-    () =>
-      [...generations].sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      ),
-    [generations],
-  )
-
-  const filtered = useMemo(
-    () => sorted.filter((generation) => matchesFilter(generation, filter)),
-    [filter, sorted],
-  )
-
-  const completed = sorted.filter(
-    (generation) => generation.status?.toUpperCase() === "COMPLETED",
-  ).length
-  const creditsUsed = sorted.reduce(
-    (total, generation) => total + (generation.creditsSpent || 0),
-    0,
-  )
+  const filterCounts: Record<Filter, number> = {
+    ALL: total,
+    ACTIVE:
+      summary?.active ??
+      generations.filter((generation) =>
+        matchesFilter(generation, "ACTIVE"),
+      ).length,
+    COMPLETED: completed,
+    FAILED:
+      summary?.failed ??
+      generations.filter((generation) =>
+        matchesFilter(generation, "FAILED"),
+      ).length,
+  }
 
   return (
     <div className="space-y-8">
@@ -84,7 +93,7 @@ export function GenerationsList({
             Total
           </p>
           <p className="mt-1 font-display text-xl font-semibold text-foreground">
-            {sorted.length}
+            {total}
           </p>
         </div>
         <div className="rounded-xl border border-line bg-surface px-4 py-3">
@@ -107,14 +116,12 @@ export function GenerationsList({
 
       <div className="flex flex-wrap items-center gap-2 border-b border-line pb-4">
         {FILTERS.map((item) => {
-          const count = sorted.filter((generation) =>
-            matchesFilter(generation, item.key),
-          ).length
+          const count = filterCounts[item.key]
 
           return (
             <button
               key={item.key}
-              onClick={() => setFilter(item.key)}
+              onClick={() => onFilterChange(item.key)}
               className={`rounded-full px-4 py-1.5 font-mono text-xs uppercase tracking-wider transition-colors ${
                 filter === item.key
                   ? "border border-line-strong bg-surface-2 text-foreground"
@@ -127,21 +134,21 @@ export function GenerationsList({
         })}
       </div>
 
-      {filtered.length === 0 ? (
+      {generations.length === 0 ? (
         <EmptyState
           icon={<Clapperboard className="h-5 w-5" />}
           title={
-            sorted.length === 0
+            total === 0
               ? "No videos yet"
               : `No ${FILTERS.find((item) => item.key === filter)?.label.toLowerCase()} videos`
           }
           description={
-            sorted.length === 0
+            total === 0
               ? "Pick a template to create your first AI video. Your renders will appear here."
               : "Try another filter to see the rest of your library."
           }
           action={
-            sorted.length === 0 ? (
+            total === 0 ? (
               <Link
                 href="/dashboard/templates"
                 className="inline-flex items-center rounded-full border border-line-strong px-4 py-2 text-xs font-semibold text-foreground transition-colors hover:border-accent/50 hover:bg-surface-2"
@@ -162,7 +169,7 @@ export function GenerationsList({
           </div>
 
           <div className="divide-y divide-line">
-            {filtered.map((generation) => {
+            {generations.map((generation) => {
               const isCompleted =
                 generation.status?.toUpperCase() === "COMPLETED"
 

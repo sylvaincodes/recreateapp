@@ -1,8 +1,8 @@
 "use client"
 
-import { useMemo, useState } from "react"
-import type { AdminTemplate } from "@repo/shared"
-import { Clock3, Film, Search, Sparkles } from "lucide-react"
+import { useState } from "react"
+import type { AdminTemplate, Category } from "@repo/shared"
+import { Clock3, Film, Search } from "lucide-react"
 import { EmptyState } from "./EmptyState"
 import { TemplateStatusBadge } from "./StatusBadge"
 import { GenerationForm } from "./GenerationForm"
@@ -13,7 +13,7 @@ function templateName(template: AdminTemplate) {
 }
 
 function templateCategory(template: AdminTemplate) {
-  return template.activeVersion?.settingsJson?.category || "Template"
+  return template.category?.name || template.activeVersion?.settingsJson?.category || "Template"
 }
 
 function templatePoster(template: AdminTemplate) {
@@ -43,41 +43,31 @@ function TemplateSkeleton() {
   )
 }
 
-export function TemplateGallery({ templates, loading }: { templates: AdminTemplate[]; loading?: boolean }) {
-  const [query, setQuery] = useState("")
-  const [category, setCategory] = useState("All")
+export function TemplateGallery({
+  templates,
+  categories,
+  query,
+  onQueryChange,
+  categoryId,
+  onCategoryChange,
+  loading,
+}: {
+  templates: AdminTemplate[]
+  categories: Category[]
+  query: string
+  onQueryChange: (query: string) => void
+  categoryId: string
+  onCategoryChange: (categoryId: string) => void
+  loading?: boolean
+}) {
   const [hoveredTemplateId, setHoveredTemplateId] = useState<string | null>(null)
   const [generatingTemplate, setGeneratingTemplate] = useState<AdminTemplate | null>(null)
   const [modalOpen, setModalOpen] = useState(false)
 
-  const categories = useMemo(() => {
-    const values = new Set(
-      templates.map((template) => templateCategory(template)).filter(Boolean),
-    )
-    return ["All", ...Array.from(values)]
-  }, [templates])
-
-  const filtered = useMemo(() => {
-    const search = query.trim().toLowerCase()
-
-    return templates.filter((template) => {
-      const matchesCategory =
-        category === "All" || templateCategory(template) === category
-      if (!matchesCategory) return false
-      if (!search) return true
-
-      const haystack = [
-        templateName(template),
-        template.slug,
-        templateCategory(template),
-        template.activeVersion?.description || "",
-      ]
-        .join(" ")
-        .toLowerCase()
-
-      return haystack.includes(search)
-    })
-  }, [category, query, templates])
+  const categoryOptions = [
+    { id: "", name: "All" },
+    ...categories.map((category) => ({ id: category.id, name: category.name })),
+  ]
 
   const handleMouseEnter = (templateId: string) => {
     setHoveredTemplateId(templateId)
@@ -133,43 +123,47 @@ export function TemplateGallery({ templates, loading }: { templates: AdminTempla
           <input
             type="search"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => onQueryChange(event.target.value)}
             placeholder="Search templates…"
             className="w-full rounded-full border border-line-strong bg-surface py-2.5 pl-11 pr-4 text-sm text-foreground outline-none transition-colors placeholder:text-faint focus:border-accent/60"
           />
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {categories.map((item) => (
+          {categoryOptions.map((item) => (
             <button
-              key={item}
-              onClick={() => setCategory(item)}
+              key={item.id || "all"}
+              onClick={() => onCategoryChange(item.id)}
               className={`rounded-full border px-4 py-1.5 font-mono text-xs uppercase tracking-wider transition-colors ${
-                category === item
+                categoryId === item.id
                   ? "border-line-strong bg-surface-2 text-foreground"
                   : "border-transparent text-muted hover:text-foreground"
               }`}
             >
-              {item}
+              {item.name}
             </button>
           ))}
         </div>
       </div>
 
-      {filtered.length === 0 ? (
+      {templates.length === 0 ? (
         <EmptyState
           icon={<Film className="h-5 w-5" />}
-          title={templates.length === 0 ? "No templates yet" : "No matches"}
+          title={
+            query.trim() || categoryId
+              ? "No matches"
+              : "No templates yet"
+          }
           description={
-            templates.length === 0
-              ? "Published templates will appear here once they are available."
-              : "Try a different search term or category."
+            query.trim() || categoryId
+              ? "Try a different search term or category."
+              : "Published templates will appear here once they are available."
           }
         />
       ) : (
         <>
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
-            {filtered.map((template) => {
+            {templates.map((template) => {
               const version = template.activeVersion
               const previewUrl = templatePreviewUrl(template)
               const isHovered = hoveredTemplateId === template.id

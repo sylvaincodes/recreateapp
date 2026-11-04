@@ -4,16 +4,28 @@ import Image from "next/image"
 import Link from "next/link"
 import { ApiError, api } from "@/lib/api"
 import { useState } from "react"
-import type { AdminSession, AdminTemplate } from "@repo/shared"
+import type { AdminSession, AdminTemplate, TemplateStatus } from "@repo/shared"
+
+type TemplateFilter = "ALL" | "PUBLISHED" | "DRAFT" | "ARCHIVED"
 
 interface TemplatesTableProps {
   session: AdminSession | null
   templates: AdminTemplate[]
+  filter: TemplateFilter
+  onFilterChange: (filter: TemplateFilter) => void
+  counts?: Partial<Record<TemplateStatus, number>>
   onChanged?: () => void
+  onRefresh?: () => void
 }
 
-export function TemplatesTable({ templates, onChanged }: TemplatesTableProps) {
-  const [filter, setFilter] = useState<"ALL" | "PUBLISHED" | "DRAFT" | "ARCHIVED">("ALL")
+export function TemplatesTable({
+  templates,
+  filter,
+  onFilterChange,
+  counts,
+  onChanged,
+  onRefresh,
+}: TemplatesTableProps) {
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -34,12 +46,16 @@ export function TemplatesTable({ templates, onChanged }: TemplatesTableProps) {
     }
   }
 
-  const filteredTemplates = templates.filter((t) => {
-    if (filter === "PUBLISHED") return t.status === "PUBLISHED"
-    if (filter === "DRAFT") return t.status === "DRAFT"
-    if (filter === "ARCHIVED") return t.status === "ARCHIVED"
-    return true
-  })
+  const totalTemplates =
+    counts?.DRAFT || counts?.TESTING || counts?.PUBLISHED || counts?.ARCHIVED
+      ? (counts.DRAFT ?? 0) +
+        (counts.TESTING ?? 0) +
+        (counts.PUBLISHED ?? 0) +
+        (counts.ARCHIVED ?? 0)
+      : templates.length
+
+  const countFor = (tab: TemplateFilter) =>
+    tab === "ALL" ? totalTemplates : (counts?.[tab] ?? 0)
 
   const handlePublish = async (id: string) => {
     await runAction(id, () => api.admin.templates.publish(id))
@@ -101,23 +117,20 @@ export function TemplatesTable({ templates, onChanged }: TemplatesTableProps) {
           {(["ALL", "PUBLISHED", "DRAFT", "ARCHIVED"] as const).map((tab) => (
             <button
               key={tab}
-              onClick={() => setFilter(tab)}
+              onClick={() => onFilterChange(tab)}
               className={`rounded-full px-4 py-1.5 font-mono text-xs uppercase tracking-wider font-semibold transition-colors ${
                 filter === tab
                   ? "bg-surface-2 text-foreground border border-line-strong"
                   : "text-muted hover:text-foreground"
               }`}
             >
-              {tab} (
-              {tab === "ALL"
-                ? templates.length
-                : templates.filter((t) => t.status === tab).length}
-              )
+              {tab} ({countFor(tab)})
             </button>
           ))}
         </div>
 
         <button
+          onClick={onRefresh}
           className="text-xs text-muted hover:text-foreground transition-colors font-mono"
         >
           ↻ Refresh
@@ -125,7 +138,7 @@ export function TemplatesTable({ templates, onChanged }: TemplatesTableProps) {
       </div>
 
       {/* Templates Table */}
-      {filteredTemplates.length === 0 ? (
+      {templates.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-line bg-surface/30 p-12 text-center">
           <p className="font-display text-base font-semibold text-foreground">
             No templates found
@@ -156,7 +169,7 @@ export function TemplatesTable({ templates, onChanged }: TemplatesTableProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-line text-sm">
-              {filteredTemplates.map((t) => {
+              {templates.map((t) => {
                 const version = t.activeVersion
                 const poster =
                   version?.settingsJson?.posterUrl ||

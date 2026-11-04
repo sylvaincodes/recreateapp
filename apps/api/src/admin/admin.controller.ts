@@ -21,10 +21,4 @@ export class AdminController {
   getAccounts() {
     return this.adminService.getAccounts();
   }
-
-  @Get("generations")
-  @ApiOperation({ summary: "List generation jobs" })
-  getGenerations() {
-    return this.adminService.getGenerations();
-  }
 }
