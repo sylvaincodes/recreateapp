@@ -171,6 +171,15 @@ Risks:
 9. Require MFA for admin access through the identity provider.
 10. Add integration tests for authorization on every admin route.
 
+
+## Proposed implementation order:
+1. Authorization and money: profile-ID fixes, disable/gate direct grants, email verification, missing Zod validation, bounded queries.
+2. Webhooks: Stripe raw body/signature/idempotency, QStash official JWT verification, fal ED25519/JWKS, configurable callback URL, replay protection, tests.
+3. Uploads/abuse: mandatory size and content checks, post-upload enforcement, moderation approval gate, API rate limiting, body-size limits.
+4. Browser/secrets/dependencies: strict origin validation, web env fail-fast, CSP/security headers, dependency upgrades, secret scanning/CI, sanitized examples, docs updates.
+5. External-only blockers: admin MFA, malware scanning, private R2 signed reads, PII retention/export, WAF/alarms.
+
+
 ## Related documents
 
 - [ENVIRONMENT.md](./ENVIRONMENT.md)
