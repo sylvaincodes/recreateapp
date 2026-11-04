@@ -1,6 +1,7 @@
 "use client"
 
 import { ApiError, api } from "@/lib/api"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { useEffect, useState } from "react"
 import type { AdminTemplate } from "@repo/shared"
@@ -142,12 +143,12 @@ export default function AdminTemplateDetailPage({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <div className="flex items-center gap-2">
-            <a
+            <Link
               href="/admin/templates"
               className="font-mono text-xs text-muted transition-colors hover:text-foreground"
             >
-              ← Templates Catalog
-            </a>
+              ��? Templates Catalog
+            </Link>
             <span className="text-faint">/</span>
             <span className="font-mono text-xs uppercase tracking-[0.2em] text-accent">
               Creator Studio
@@ -181,12 +182,12 @@ export default function AdminTemplateDetailPage({
               {isActionLoading ? "…" : "Publish draft"}
             </button>
           )}
-          <a
+          <Link
             href="/admin/templates"
             className="inline-flex items-center gap-2 rounded-full border border-line-strong px-5 py-2.5 text-sm font-semibold text-muted transition-colors hover:text-foreground hover:border-line-strong"
           >
             Cancel
-          </a>
+          </Link>
         </div>
       </div>
 

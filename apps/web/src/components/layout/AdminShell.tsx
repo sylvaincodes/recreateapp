@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Settings,
   Users,
   X,
   Zap,
@@ -23,6 +24,7 @@ const adminNavItems = [
   { href: "/admin/models", label: "Models", icon: Boxes, exact: false },
   { href: "/admin/generations", label: "Generations", icon: Zap, exact: false },
   { href: "/admin/accounts", label: "Accounts", icon: Users, exact: false },
+  { href: "/admin/settings", label: "Settings", icon: Settings, exact: false },
 ]
 
 const SIGN_OUT_TIMEOUT_MS = 4_000

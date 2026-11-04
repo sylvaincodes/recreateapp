@@ -1,7 +1,7 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
-import { api } from "@/lib/api"
+import { ApiError, api } from "@/lib/api"
 import type {
   AdminGeneration,
   AdminTemplate,
@@ -22,7 +22,7 @@ type TemplateInputField = {
   mapsTo: TemplateMapsToKind
   slot?: number | null
   promptHint?: string | null
-  config?: any
+  config?: unknown
 }
 
 type GenerationFormProps = {
@@ -57,9 +57,22 @@ function mapsToLabel(mapsTo: TemplateMapsToKind) {
   return labels[mapsTo] ?? mapsTo
 }
 
-export function GenerationForm({ template, onClose }: GenerationFormProps) {
+function getGenerationErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.issues.length > 0) {
+      return error.issues.map((issue) => issue.message).join(" ")
+    }
+    return error.message
+  }
+  if (error instanceof Error) {
+    return error.message
+  }
+  return "Failed to start generation"
+}
+
+export function GenerationForm({ template }: GenerationFormProps) {
   const version = template.activeVersion
-  const fields: TemplateInputField[] = (version?.inputs ?? []).map((input: any) => ({
+  const fields: TemplateInputField[] = (version?.inputs ?? []).map((input) => ({
     key: input.key,
     type: input.type as TemplateInputType,
     label: input.label,
@@ -78,7 +91,7 @@ export function GenerationForm({ template, onClose }: GenerationFormProps) {
   const [isPolling, setIsPolling] = useState(false)
   const [generation, setGeneration] = useState<AdminGeneration | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [formValues, setFormValues] = useState<Record<string, any>>({})
+  const [formValues, setFormValues] = useState<Record<string, string | null>>({})
 
   const [balance, setBalance] = useState<number | null>(null)
   const [pricing, setPricing] = useState<PricingPreviewResponse | null>(null)
@@ -156,12 +169,8 @@ export function GenerationForm({ template, onClose }: GenerationFormProps) {
 
       setGeneration(created as AdminGeneration)
       setIsPolling(true)
-    } catch (err: any) {
-      const message =
-        err?.issues?.length > 0
-          ? err.issues.map((i: any) => i.message).join(" ")
-          : err?.message || err?.status?.toString() || "Failed to start generation"
-      setError(message)
+    } catch (err: unknown) {
+      setError(getGenerationErrorMessage(err))
     } finally {
       setIsSubmitting(false)
     }

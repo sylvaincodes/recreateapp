@@ -2,7 +2,6 @@
 
 import {
   useEffect,
-  useMemo,
   useReducer,
   useRef,
   useState,
@@ -17,7 +16,6 @@ import {
   createTemplateSchema,
   extractPlaceholders,
   normalizeSlug,
-  type AccessLevel,
 } from "@repo/shared"
 import type {
   AdminSession,
@@ -335,7 +333,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
             markupPercent: 0,
           })
         }
-      } catch (err) {
+      } catch {
         if (cancelled) return
         setResolvedPricing(null)
       } finally {
@@ -1106,7 +1104,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                     </p>
                   </div>
                 </div>
-                <div className="mt-3">
+                {/* <div className="mt-3">
                   <p className="text-[10px] uppercase tracking-wider text-muted">
                     Resolved cost per generation
                   </p>
@@ -1152,7 +1150,130 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                       Select a model to see pricing.
                     </p>
                   )}
-                </div>
+                </div> */}
+
+
+<div className="mt-4 rounded-xl border border-line bg-base/60 p-4">
+  <div className="flex items-center justify-between gap-2">
+    <p className="font-mono text-[10px] uppercase tracking-wider text-muted">
+      Generation Cost
+    </p>
+    {resolvedPricing && !pricingLoading && (
+      <span className="rounded-full border border-line bg-surface px-2 py-1 text-[10px] text-accent">
+        Pricing resolved
+      </span>
+    )}
+  </div>
+
+  <p className="mt-1 text-xs text-muted">
+    Estimated cost and customer pricing per generation.
+  </p>
+
+  {pricingLoading ? (
+    <p className="mt-4 text-xs text-faint">
+      Calculating pricing…
+    </p>
+  ) : resolvedPricing ? (
+    <div className="mt-4 space-y-3">
+      {/* Cost comparison */}
+      <div className="grid grid-cols-2 gap-3">
+        <div className="rounded-lg border border-line bg-surface/70 p-3">
+          <p className="text-[10px] uppercase tracking-wider text-muted">
+            Provider cost
+          </p>
+          <p className="mt-1 font-mono text-lg font-semibold text-foreground">
+            ${resolvedPricing.providerCostUsd.toFixed(4)}
+          </p>
+          <p className="text-[10px] text-faint">
+            Your actual cost
+          </p>
+        </div>
+
+
+<div className="rounded-lg border border-line bg-surface/70 p-3">
+  <div className="flex items-center justify-between gap-2">
+    <p className="text-[10px] uppercase tracking-wider text-muted">
+      Customer price
+    </p>
+    <span className="rounded-full bg-emerald-500/10 px-2 py-1 text-[10px] font-semibold text-emerald-500">
+      +{resolvedPricing.markupPercent}% markup
+    </span>
+  </div>
+
+  <p className="mt-1 font-mono text-lg font-semibold text-foreground">
+    ${resolvedPricing.customerPriceUsd.toFixed(4)}
+  </p>
+
+  <p className="mt-1 text-[10px] text-muted">
+    ${resolvedPricing.providerCostUsd.toFixed(4)} provider cost
+    {" + "}
+    {resolvedPricing.markupPercent}% markup
+  </p>
+</div>
+
+      </div>
+
+      {/* Credits */}
+      <div className="rounded-lg border border-line bg-surface/70 p-3">
+        <p className="text-[10px] uppercase tracking-wider text-muted">
+          Credits per generation
+        </p>
+
+        <div className="mt-1 flex items-baseline gap-2">
+          <span className="font-mono text-2xl font-bold text-accent">
+            {accessLevel === "PAID"
+              ? resolvedPricing.creditsPerGeneration
+              : 0}
+          </span>
+          <span className="text-xs text-muted">
+            credits
+          </span>
+
+          {accessLevel !== "PAID" && (
+            <span className="ml-auto rounded-full bg-surface px-2 py-1 text-[10px] text-accent">
+              FREE
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Pricing details */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+        <div>
+          <p className="text-[10px] text-muted">
+            Credit conversion
+          </p>
+          <p className="font-mono text-xs text-foreground">
+            {resolvedPricing.creditConversion} credits = $1
+          </p>
+        </div>
+
+        {accessLevel === "PAID" && (
+          <div className="text-right">
+            <p className="text-[10px] text-muted">
+              Markup
+            </p>
+            <p className="font-mono text-xs text-foreground">
+              {resolvedPricing.markupPercent}%
+            </p>
+          </div>
+        )}
+      </div>
+
+      {accessLevel !== "PAID" && (
+        <p className="text-[10px] text-muted">
+          The provider cost is incurred by your platform.
+          This generation is free for the user.
+        </p>
+      )}
+    </div>
+  ) : (
+    <p className="mt-4 text-xs text-faint">
+      Select a model to see pricing.
+    </p>
+  )}
+</div>
+
               </div>
             </div>
           )}

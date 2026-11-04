@@ -38,11 +38,16 @@ export class PricingSettingsService {
   }
 
   async create(dto: CreatePricingSettingsDTO) {
-    // Validate effectiveFrom is not in the past
-    const effectiveFrom = new Date(dto.effectiveFrom);
-    if (effectiveFrom < new Date()) {
-      throw new BadRequestException("effectiveFrom cannot be in the past");
+    // Allow small clock skew so "effective now" requests from clients succeed,
+    // but still reject back-dated versions.
+    const now = new Date();
+    const requestedFrom = new Date(dto.effectiveFrom);
+    if (requestedFrom < new Date(now.getTime() - 5 * 60 * 1000)) {
+      throw new BadRequestException(
+        "effectiveFrom cannot be more than 5 minutes in the past",
+      );
     }
+    const effectiveFrom = requestedFrom < now ? now : requestedFrom;
 
     return this.prisma.$transaction(async (tx) => {
       // Close the currently effective version by setting effectiveTo = effectiveFrom of new version

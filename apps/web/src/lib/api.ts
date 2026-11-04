@@ -6,19 +6,22 @@ import type {
   Asset,
   Category,
   CreateCreditPackInput,
+  CreatePricingSettingsInput,
   CreatePriceInput,
   CreateProviderModelInput,
-  CreateTemplateInput,
   CreateSubscriptionPlanInput,
+  CreateTemplateInput,
   GenerateVideoRequestDto,
   CreditGrant,
   CreditPack,
   ModelPrice,
   PricingPreviewRequest,
   PricingPreviewResponse,
+  PlatformPricingSettings,
   ProviderModel,
   SubscriptionPlan,
   UpdateCreditPackInput,
+  UpdatePricingSettingsInput,
   UpdatePriceInput,
   UpdateProviderModelInput,
   UpdateSubscriptionPlanInput,
@@ -344,6 +347,25 @@ export const api = {
           method: "DELETE",
         }),
     },
+    pricingSettings: {
+      getCurrent: () =>
+        apiRequestWithCache<PlatformPricingSettings | null>(
+          "/admin/pricing-settings/current",
+        ),
+      create: (data: CreatePricingSettingsInput) =>
+        apiRequestWithCache<PlatformPricingSettings>("/admin/pricing-settings", {
+          method: "POST",
+          body: JSON.stringify(data),
+        }),
+      update: (id: string, data: UpdatePricingSettingsInput) =>
+        apiRequestWithCache<PlatformPricingSettings>(
+          `/admin/pricing-settings/${id}`,
+          {
+            method: "PUT",
+            body: JSON.stringify(data),
+          },
+        ),
+    },
     subscriptionPlans: {
       getAll: () =>
         apiRequestWithCache<SubscriptionPlan[]>("/admin/subscription-plans"),
@@ -434,24 +456,24 @@ export const api = {
         method: "POST",
       }),
   },
-    credits: {
-      getBalance: () => apiRequestWithCache<{ balance: number }>("/credits/balance"),
-    },
-    subscription: {
-      get: () => apiRequestWithCache<UserSubscription>("/user/subscription"),
-      grantMonthly: () =>
-        apiRequestWithCache<CreditGrant>(
-          "/user/subscription/grant-monthly",
-          { method: "POST" },
-        ),
-    },
-    creditPacks: {
-      getAll: () =>
-        apiRequestWithCache<CreditPack[]>("/user/credit-packs"),
-      purchase: (packId: string) =>
-        apiRequestWithCache<{ bucket: CreditPack; grant: CreditGrant; pack: CreditPack }>(
-          `/user/credit-packs/${packId}/purchase`,
-          { method: "POST" },
-        ),
-    },
-  }
+  credits: {
+    getBalance: () => apiRequestWithCache<{ balance: number }>("/credits/balance"),
+  },
+  subscription: {
+    get: () => apiRequestWithCache<UserSubscription>("/user/subscription"),
+    grantMonthly: () =>
+      apiRequestWithCache<CreditGrant>(
+        "/user/subscription/grant-monthly",
+        { method: "POST" },
+      ),
+  },
+  creditPacks: {
+    getAll: () =>
+      apiRequestWithCache<CreditPack[]>("/user/credit-packs"),
+    purchase: (packId: string) =>
+      apiRequestWithCache<{ bucket: CreditPack; grant: CreditGrant; pack: CreditPack }>(
+        `/user/credit-packs/${packId}/purchase`,
+        { method: "POST" },
+      ),
+  },
+}

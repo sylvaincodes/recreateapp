@@ -1,55 +1,8 @@
 "use client"
 
-import { api } from "@/lib/api"
 import { Coins } from "lucide-react"
-import { useEffect, useState } from "react"
-
-type Plan = {
-  id: string
-  name: string
-  priceCents: number
-  interval: string
-  creditsPerMonth: number
-  features: string[]
-}
-
-type CreditPack = {
-  id: string
-  name: string
-  credits: number
-  priceCents: number
-}
 
 export function CreditsPanel({ balance }: { balance: number }) {
-  const [plans, setPlans] = useState<Plan[]>([])
-  const [creditPacks, setCreditPacks] = useState<CreditPack[]>([])
-  const [subscription, setSubscription] = useState<any>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-
-    Promise.all([
-      api.admin.templates.getAll().catch(() => []),
-      api.admin.templates.pricingPreview({
-        modelId: "",
-        accessLevel: "FREE",
-        settings: { duration: 10 },
-      }).catch(() => null),
-    ]).then(() => {})
-
-    // Load subscription plans
-    api.admin.templates
-      .getAll()
-      .then(() => {})
-      .catch(() => {})
-
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
   return (
     <div className="space-y-8">
       <div>

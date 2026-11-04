@@ -327,3 +327,12 @@ Test coverage includes:
 - **Advanced credit cost override:** Reintroduce as a separate admin capability with reason, audit trail, and snapshot visibility.
 - **Model-specific markup UI:** Dedicated interface for managing per-model markup overrides.
 - **Pricing settings history UI:** Visual timeline of platform pricing changes.
+---
+
+## Related documents
+
+- [Plans and pricing](./PLANS_AND_PRICING.md)
+- [Billing and credits](./BILLING_AND_CREDITS.md)
+- [Generation pipeline](./GENERATION_PIPELINE.md)
+- [Database](./DATABASE.md)
+
