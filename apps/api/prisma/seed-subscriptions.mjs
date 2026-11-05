@@ -34,7 +34,7 @@ const plans = [
     priceCents: 999,
     interval: "MONTH",
     intervalCount: 1,
-    creditsPerMonth: 800,
+    creditsPerMonth: 1100,
     features: JSON.stringify([
       "800 credits per month",
       "Access to all free and paid templates",
@@ -56,15 +56,15 @@ const plans = [
     priceCents: 9900,
     interval: "YEAR",
     intervalCount: 1,
-    creditsPerMonth: 800,
+    creditsPerMonth: 1000,
     features: JSON.stringify([
       "All Pro features",
       "800 credits granted monthly",
       "Annual billing discount (~17% off)",
       "Ability to purchase additional credits",
     ]),
-    isActive: true,
-    isPublic: true,
+    isActive: false,
+    isPublic: false,
     sortOrder: 3,
   },
 ];

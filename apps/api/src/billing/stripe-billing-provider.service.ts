@@ -32,6 +32,7 @@ export class StripeBillingProvider implements BillingProvider {
   successUrl: string;
   cancelUrl: string;
   mode: "subscription" | "payment";
+  metadata?: Record<string, string>;
 }): Promise<{ sessionId: string; sessionUrl: string }> {
   const session = await this.stripe.checkout.sessions.create({
     customer: params.providerCustomerId,
@@ -44,6 +45,13 @@ export class StripeBillingProvider implements BillingProvider {
     mode: params.mode,
     success_url: params.successUrl,
     cancel_url: params.cancelUrl,
+    ...(params.metadata ? { metadata: params.metadata } : {}),
+    ...(params.metadata && params.mode === "payment"
+      ? { payment_intent_data: { metadata: params.metadata } }
+      : {}),
+    ...(params.metadata && params.mode === "subscription"
+      ? { subscription_data: { metadata: params.metadata } }
+      : {}),
   });
 
   if (!session.url) {
@@ -94,9 +102,23 @@ export class StripeBillingProvider implements BillingProvider {
     });
 
     return {
-  refundId: refund.id,
-  status: refund.status ?? "unknown",
-};
+      refundId: refund.id,
+      status: refund.status ?? "unknown",
+    };
+  }
+
+  async createPortalSession(params: {
+    customerId: string;
+    returnUrl: string;
+  }): Promise<{ portalUrl: string }> {
+    const session = await this.stripe.billingPortal.sessions.create({
+      customer: params.customerId,
+      return_url: params.returnUrl,
+    });
+
+    return {
+      portalUrl: session.url,
+    };
   }
 
   async handleWebhook(rawBody: string | Buffer, signature: string): Promise<InternalBillingEvent> {
@@ -112,7 +134,6 @@ export class StripeBillingProvider implements BillingProvider {
 
   private mapStripeEvent(event: Stripe.Event): InternalBillingEvent {
     const eventType = event.type as string;
-    const data = event.data.object as any;
 
     switch (eventType) {
       case "checkout.session.completed": {
@@ -189,23 +210,25 @@ export class StripeBillingProvider implements BillingProvider {
           raw: event,
         };
       }
-      case "refund.succeeded": {
-        const refund = event.data.object as Stripe.Refund;
-        return {
-          type: "refund.succeeded",
-          providerCustomerId: (refund.charge as Stripe.Charge).customer as string,
-          providerPaymentId: refund.charge as string,
-          amountCents: refund.amount,
-          occurredAt: new Date(event.created * 1000),
-          raw: event,
-        };
-      }
+      case "refund.created":
+      case "refund.updated":
       case "refund.failed": {
         const refund = event.data.object as Stripe.Refund;
+        const charge =
+          typeof refund.charge === "string" ? null : refund.charge;
+        const failed =
+          refund.status === "failed" || event.type === "refund.failed";
+
         return {
-          type: "refund.failed",
-          providerCustomerId: (refund.charge as Stripe.Charge).customer as string,
-          providerPaymentId: refund.charge as string,
+          type: failed ? "refund.failed" : "refund.succeeded",
+          providerCustomerId:
+            typeof charge?.customer === "string"
+              ? charge.customer
+              : charge?.customer?.id ?? "",
+          providerPaymentId:
+            typeof refund.charge === "string"
+              ? refund.charge
+              : refund.charge?.id ?? "",
           amountCents: refund.amount,
           occurredAt: new Date(event.created * 1000),
           raw: event,

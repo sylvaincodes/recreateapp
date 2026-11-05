@@ -238,7 +238,7 @@ export function GenerationForm({ template }: GenerationFormProps) {
   }
 
   return (
-    <div className="flex flex-col h-full max-h-[85vh] gap-4">
+    <div className="flex flex-col h-full max-h-[85vh] gap-4 my-4">
        {error && (
             <div className="rounded-lg border border-red-500/25 bg-red-500/10 p-3 text-sm text-red-400 mb-4">
               {error}
@@ -434,99 +434,99 @@ export function GenerationForm({ template }: GenerationFormProps) {
               )}
               {isSubmitting || isPolling ? "Processing…" : "Generate Video"}
             </Button>
-          </div>
-
-          {/* Generation status & result */}
-          <div className="flex-1 rounded-xl border border-line bg-surface p-4">
-            <div className="flex items-center justify-between mb-3">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-faint">
-                Status
-              </span>
-              {generation && (
-                <span className="font-mono text-xs font-medium">
-                  {generation.status?.toLowerCase().replace(/_/g, " ")}
+            {/* Generation status & result */}
+            <div className="flex-1 rounded-xl border border-line bg-surface p-4">
+              <div className="flex items-center justify-between mb-3">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-faint">
+                  Status
                 </span>
+                {generation && (
+                  <span className="font-mono text-xs font-medium">
+                    {generation.status?.toLowerCase().replace(/_/g, " ")}
+                  </span>
+                )}
+              </div>
+
+              {generation ? (
+                <div className="space-y-4">
+                  {isCompleted && generation.outputAssetId && (
+                    <div className="flex flex-col gap-3">
+                      <div className="flex items-center gap-3 text-accent">
+                        <Video className="h-4 w-4" />
+                        <span className="text-sm font-medium text-foreground">
+                          Video Ready
+                        </span>
+                      </div>
+                      <div className="aspect-[16/9] w-full rounded-xl border border-line bg-surface-2 overflow-hidden flex items-center justify-center">
+                        <video
+                          className="w-full h-full object-cover"
+                          autoPlay
+                          loop
+                          muted
+                          playsInline
+                          poster={template.activeVersion?.posterUrl || undefined}
+                        >
+                          {generation.outputUrl ? (
+                            <source src={generation.outputUrl} type="video/mp4" />
+                          ) : null}
+                          Your browser does not support the video tag.
+                        </video>
+                      </div>
+                      <Button
+                        variant="outline"
+                        className="w-full"
+                        onClick={() => {
+                          setGeneration(null)
+                          setIsPolling(false)
+                        }}
+                      >
+                        Generate Another
+                      </Button>
+                    </div>
+                  )}
+
+                  {isFailed && (
+                    <div className="flex flex-col gap-3">
+                      <div className="flex items-center gap-3 text-red-400">
+                        <RefreshCw className="h-4 w-4" />
+                        <span className="text-sm font-medium text-red-400">
+                          Generation Failed
+                        </span>
+                      </div>
+                      {generation.failureReason && (
+                        <p className="text-xs text-red-400">{generation.failureReason}</p>
+                      )}
+                      <Button variant="outline" className="w-full" onClick={handleRetry}>
+                        Try Again
+                      </Button>
+                    </div>
+                  )}
+
+                  {generation.status && !isCompleted && !isFailed && (
+                    <div className="flex items-center gap-3 text-cyan">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span className="text-sm font-medium text-cyan">
+                        Processing Video…
+                      </span>
+                    </div>
+                  )}
+
+                  {!generation && (
+                    <div className="flex flex-col items-center justify-center py-12 text-muted">
+                      <Play className="h-8 w-8 text-muted/50" />
+                      <p className="text-xs mt-2">Fill inputs above and click Generate to start rendering</p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-col items-center justify-center py-12 text-muted">
+                  <Play className="h-8 w-8 text-muted/50" />
+                  <p className="text-xs mt-2">Configure inputs above and click Generate to start rendering</p>
+                </div>
               )}
             </div>
-
-            {generation ? (
-              <div className="space-y-4">
-                {isCompleted && generation.outputAssetId && (
-                  <div className="flex flex-col gap-3">
-                    <div className="flex items-center gap-3 text-accent">
-                      <Video className="h-4 w-4" />
-                      <span className="text-sm font-medium text-foreground">
-                        Video Ready
-                      </span>
-                    </div>
-                    <div className="aspect-[16/9] w-full rounded-xl border border-line bg-surface-2 overflow-hidden flex items-center justify-center">
-                      <video
-                        className="w-full h-full object-cover"
-                        autoPlay
-                        loop
-                        muted
-                        playsInline
-                        poster={template.activeVersion?.posterUrl || undefined}
-                      >
-                        {generation.outputUrl ? (
-                          <source src={generation.outputUrl} type="video/mp4" />
-                        ) : null}
-                        Your browser does not support the video tag.
-                      </video>
-                    </div>
-                    <Button
-                      variant="outline"
-                      className="w-full"
-                      onClick={() => {
-                        setGeneration(null)
-                        setIsPolling(false)
-                      }}
-                    >
-                      Generate Another
-                    </Button>
-                  </div>
-                )}
-
-                {isFailed && (
-                  <div className="flex flex-col gap-3">
-                    <div className="flex items-center gap-3 text-red-400">
-                      <RefreshCw className="h-4 w-4" />
-                      <span className="text-sm font-medium text-red-400">
-                        Generation Failed
-                      </span>
-                    </div>
-                    {generation.failureReason && (
-                      <p className="text-xs text-red-400">{generation.failureReason}</p>
-                    )}
-                    <Button variant="outline" className="w-full" onClick={handleRetry}>
-                      Try Again
-                    </Button>
-                  </div>
-                )}
-
-                {generation.status && !isCompleted && !isFailed && (
-                  <div className="flex items-center gap-3 text-cyan">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span className="text-sm font-medium text-cyan">
-                      Processing Video…
-                    </span>
-                  </div>
-                )}
-
-                {!generation && (
-                  <div className="flex flex-col items-center justify-center py-12 text-muted">
-                    <Play className="h-8 w-8 text-muted/50" />
-                    <p className="text-xs mt-2">Fill inputs above and click Generate to start rendering</p>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="flex flex-col items-center justify-center py-12 text-muted">
-                <Play className="h-8 w-8 text-muted/50" />
-                <p className="text-xs mt-2">Configure inputs above and click Generate to start rendering</p>
-              </div>
-            )}
           </div>
+
         </div>
       </div>
 

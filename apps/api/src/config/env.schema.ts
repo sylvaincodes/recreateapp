@@ -36,8 +36,8 @@ export const envSchema = z.object({
   R2_PUBLIC_URL: optionalUrlEnv,
   STORAGE_PROVIDER: optionalEnv,
   LOCAL_STORAGE_DIR: optionalEnv,
-  STRIPE_SECRET_KEY: z.string().min(1),
-  STRIPE_WEBHOOK_SECRET: z.string().min(1),
+  STRIPE_SECRET_KEY: optionalEnv,
+  STRIPE_WEBHOOK_SECRET: optionalEnv,
 });
 
 export type Env = z.infer<typeof envSchema>;

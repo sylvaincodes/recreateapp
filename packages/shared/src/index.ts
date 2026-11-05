@@ -756,7 +756,7 @@ export interface SubscriptionPlan {
   interval: string;
   intervalCount: number;
   creditsPerMonth: number;
-  features?: Record<string, any> | null;
+  features?: unknown;
   isActive: boolean;
   isPublic: boolean;
   sortOrder: number;
@@ -911,3 +911,14 @@ export const updateBillingPriceSchema = createBillingPriceSchema.partial();
 
 export type CreateBillingPriceInput = z.infer<typeof createBillingPriceSchema>;
 export type UpdateBillingPriceInput = z.infer<typeof updateBillingPriceSchema>;
+
+export type CheckoutSessionResponse = {
+  sessionId: string;
+  sessionUrl: string;
+};
+
+export type CreateCheckoutSessionInput = {
+  type: "subscription" | "credit-pack";
+  planId?: string;
+  creditPackId?: string;
+};

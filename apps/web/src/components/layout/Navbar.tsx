@@ -16,7 +16,6 @@ type Session = {
 
 const navLinks = [
   { href: "/templates", label: "Templates" },
-  { href: "/dashboard", label: "Dashboard" },
 ]
 
 const adminNavItems = [
@@ -105,9 +104,7 @@ export function Navbar({
                     Sign in
                   </Button>
                 </Link>
-                <Button size="sm" className="h-9 px-3">
-                  Start free
-                </Button>
+
               </div>
             </div>
           )}
@@ -154,7 +151,7 @@ export function Navbar({
                 <Link href="/auth/signin" className="text-sm text-muted hover:text-accent transition-colors">
                   Sign in
                 </Link>
-                <Button className="w-full">Start free</Button>
+
               </div>
             )}
           </div>

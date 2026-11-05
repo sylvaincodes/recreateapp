@@ -5,6 +5,8 @@ import type {
   AdminUser,
   Asset,
   Category,
+  CheckoutSessionResponse,
+  CreateCheckoutSessionInput,
   CreateCreditPackInput,
   CreatePricingSettingsInput,
   CreatePriceInput,
@@ -503,11 +505,35 @@ export const api = {
   credits: {
     getBalance: () => apiRequestWithCache<{ balance: number }>("/credits/balance"),
   },
+  billing: {
+    checkout: (data: CreateCheckoutSessionInput) =>
+      apiRequestWithCache<CheckoutSessionResponse>("/billing/checkout", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+    portal: (returnUrl?: string) =>
+      apiRequestWithCache<{ portalUrl: string }>("/billing/portal", {
+        method: "POST",
+        body: JSON.stringify(returnUrl ? { returnUrl } : {}),
+      }),
+  },
   subscription: {
     get: () => apiRequestWithCache<UserSubscription>("/user/subscription"),
+    checkout: (planId: string) =>
+      apiRequestWithCache<CheckoutSessionResponse>("/billing/checkout", {
+        method: "POST",
+        body: JSON.stringify({ type: "subscription", planId }),
+      }),
   },
   creditPacks: {
-    getAll: () =>
-      apiRequestWithCache<CreditPack[]>("/user/credit-packs"),
+    getAll: () => apiRequestWithCache<CreditPack[]>("/credit-packs"),
+    purchase: (packId: string) =>
+      apiRequestWithCache<CheckoutSessionResponse>("/billing/checkout", {
+        method: "POST",
+        body: JSON.stringify({ type: "credit-pack", creditPackId: packId }),
+      }),
+  },
+  plans: {
+    getAll: () => apiRequestWithCache<SubscriptionPlan[]>("/plans"),
   },
 }

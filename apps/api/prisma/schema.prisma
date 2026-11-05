@@ -330,6 +330,21 @@ model BillingWebhookEvent {
 }
 
 // ============================================================================
+// Customer — Stripe customer mapping (one per user, stored once)
+// ============================================================================
+model Customer {
+  id                String   @id @default(uuid())
+  userId            String   @unique
+  provider          BillingProvider
+  externalCustomerId String @unique
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([userId])
+  @@index([provider])
+}
+
+// ============================================================================
 // Category — template categories
 // ============================================================================
 model Category {

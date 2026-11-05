@@ -4,13 +4,12 @@ import {
   NotFoundException,
   BadRequestException,
 } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service.js";
+import type { SubscriptionStatus } from "@repo/shared";
 import {
   CreateSubscriptionPlanInput,
   UpdateSubscriptionPlanInput,
-  SubscriptionPlan,
-  UserSubscription,
-  SubscriptionStatus,
 } from "@repo/shared";
 
 @Injectable()
@@ -45,7 +44,10 @@ export class SubscriptionsService {
         interval: dto.interval,
         intervalCount: dto.intervalCount,
         creditsPerMonth: dto.creditsPerMonth,
-        features: dto.features ?? null,
+        features:
+          dto.features === undefined || dto.features === null
+            ? Prisma.JsonNull
+            : (dto.features as Prisma.InputJsonValue),
         isActive: dto.isActive,
         isPublic: dto.isPublic,
         sortOrder: dto.sortOrder,
@@ -64,13 +66,28 @@ export class SubscriptionsService {
       where: { id },
       data: {
         ...(dto.name !== undefined ? { name: dto.name } : {}),
-        ...(dto.displayName !== undefined ? { displayName: dto.displayName } : {}),
-        ...(dto.description !== undefined ? { description: dto.description } : {}),
+        ...(dto.displayName !== undefined
+          ? { displayName: dto.displayName }
+          : {}),
+        ...(dto.description !== undefined
+          ? { description: dto.description }
+          : {}),
         ...(dto.priceCents !== undefined ? { priceCents: dto.priceCents } : {}),
         ...(dto.interval !== undefined ? { interval: dto.interval } : {}),
-        ...(dto.intervalCount !== undefined ? { intervalCount: dto.intervalCount } : {}),
-        ...(dto.creditsPerMonth !== undefined ? { creditsPerMonth: dto.creditsPerMonth } : {}),
-        ...(dto.features !== undefined ? { features: dto.features } : {}),
+        ...(dto.intervalCount !== undefined
+          ? { intervalCount: dto.intervalCount }
+          : {}),
+        ...(dto.creditsPerMonth !== undefined
+          ? { creditsPerMonth: dto.creditsPerMonth }
+          : {}),
+        ...(dto.features !== undefined
+          ? {
+              features:
+                dto.features === null
+                  ? Prisma.JsonNull
+                  : (dto.features as Prisma.InputJsonValue),
+            }
+          : {}),
         ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
         ...(dto.isPublic !== undefined ? { isPublic: dto.isPublic } : {}),
         ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
@@ -83,13 +100,46 @@ export class SubscriptionsService {
     const subscription = await this.prisma.userSubscription.findFirst({
       where: {
         userId,
-        status: SubscriptionStatus.ACTIVE,
+        status: "ACTIVE",
         currentPeriodStart: { lte: now },
         currentPeriodEnd: { gt: now },
       },
       include: { plan: true },
     });
     return subscription;
+  }
+
+  async updateSubscriptionStatus(
+    providerCustomerId: string,
+    providerSubscriptionId: string,
+    status: SubscriptionStatus,
+    currentPeriodStart?: Date,
+    currentPeriodEnd?: Date,
+  ) {
+    const subscription = await this.prisma.userSubscription.findFirst({
+      where: {
+        OR: [{ providerSubscriptionId }, { providerCustomerId }],
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    if (!subscription) {
+      this.logger.warn(
+        `No subscription found for Stripe customer ${providerCustomerId} / subscription ${providerSubscriptionId}`,
+      );
+      return null;
+    }
+
+    return this.prisma.userSubscription.update({
+      where: { id: subscription.id },
+      data: {
+        status,
+        providerCustomerId,
+        providerSubscriptionId,
+        ...(currentPeriodStart ? { currentPeriodStart } : {}),
+        ...(currentPeriodEnd ? { currentPeriodEnd } : {}),
+      },
+    });
   }
 
   async createSubscription({
@@ -125,7 +175,7 @@ export class SubscriptionsService {
         data: {
           userId,
           planId,
-          status: SubscriptionStatus.ACTIVE,
+          status: "ACTIVE",
           currentPeriodStart,
           currentPeriodEnd,
           creditsGrantedThisPeriod: plan.creditsPerMonth,
@@ -168,11 +218,63 @@ export class SubscriptionsService {
     });
   }
 
+  async linkSubscription(
+    userId: string,
+    planId: string,
+    providerCustomerId: string,
+    providerSubscriptionId: string,
+    currentPeriodStart: Date,
+    currentPeriodEnd: Date,
+  ) {
+    const plan = await this.prisma.subscriptionPlan.findUnique({
+      where: { id: planId },
+    });
+    if (!plan) {
+      throw new NotFoundException(`Plan ${planId} not found`);
+    }
+
+    // Check if a subscription already exists for this user
+    const existing = await this.prisma.userSubscription.findFirst({
+      where: { userId },
+      orderBy: { createdAt: "desc" },
+    });
+
+    if (existing) {
+      // Update existing subscription with provider IDs and current plan.
+      return this.prisma.userSubscription.update({
+        where: { id: existing.id },
+        data: {
+          planId: plan.id,
+          status: "ACTIVE",
+          providerCustomerId,
+          providerSubscriptionId,
+          currentPeriodStart,
+          currentPeriodEnd,
+        },
+      });
+    }
+
+    // Create new subscription record. Credits are granted by invoice.paid.
+    return this.prisma.userSubscription.create({
+      data: {
+        userId,
+        planId: plan.id,
+        status: "ACTIVE",
+        currentPeriodStart,
+        currentPeriodEnd,
+        providerCustomerId,
+        providerSubscriptionId,
+        creditsGrantedThisPeriod: 0,
+        creditsUsedThisPeriod: 0,
+      },
+    });
+  }
+
   async grantMonthlyCredits(userId: string) {
     const subscription = await this.prisma.userSubscription.findFirst({
       where: {
         userId,
-        status: SubscriptionStatus.ACTIVE,
+        status: "ACTIVE",
       },
       include: { plan: true },
       orderBy: { currentPeriodEnd: "desc" },
@@ -197,7 +299,7 @@ export class SubscriptionsService {
 
     if (existingGrant) {
       this.logger.log(
-        `Credits already granted for subscription ${subscription.id} period ${periodStart}`,
+        `Credits already granted for subscription ${subscription.id} period ${periodStart.toISOString()}`,
       );
       return existingGrant;
     }
@@ -257,6 +359,167 @@ export class SubscriptionsService {
 
       return grant;
     });
+  }
+
+  async grantSubscriptionCredits(
+    userId: string,
+    planId: string,
+    periodStart: Date,
+    periodEnd: Date,
+    invoiceId: string,
+    providerCustomerId?: string | null,
+    providerSubscriptionId?: string | null,
+  ) {
+    const plan = await this.prisma.subscriptionPlan.findUnique({
+      where: { id: planId },
+    });
+
+    if (!plan || !plan.isActive) {
+      throw new NotFoundException(`Plan ${planId} not found or not active`);
+    }
+
+    const idempotencyKey = `stripe:invoice:${invoiceId}`;
+    const existingGrant = await this.prisma.creditGrant.findUnique({
+      where: { idempotencyKey },
+    });
+    if (existingGrant) {
+      this.logger.log(`Credits already granted for invoice ${invoiceId}`);
+      return existingGrant;
+    }
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        // Find or create subscription for this user
+        let subscription = await tx.userSubscription.findFirst({
+          where: { userId },
+          orderBy: { createdAt: "desc" },
+        });
+
+        if (!subscription) {
+          subscription = await tx.userSubscription.create({
+            data: {
+              userId,
+              planId,
+              status: "ACTIVE",
+              currentPeriodStart: periodStart,
+              currentPeriodEnd: periodEnd,
+              providerCustomerId: providerCustomerId ?? null,
+              providerSubscriptionId: providerSubscriptionId ?? null,
+              creditsGrantedThisPeriod: 0,
+              creditsUsedThisPeriod: 0,
+            },
+          });
+        } else {
+          // Update plan, period, status, and provider linkage.
+          await tx.userSubscription.update({
+            where: { id: subscription.id },
+            data: {
+              planId,
+              status: "ACTIVE",
+              currentPeriodStart: periodStart,
+              currentPeriodEnd: periodEnd,
+              ...(providerCustomerId ? { providerCustomerId } : {}),
+              ...(providerSubscriptionId ? { providerSubscriptionId } : {}),
+            },
+          });
+        }
+
+        // Calculate rollover: leftover plan credits roll over up to 2× monthly allowance.
+        const maxCarryover = plan.creditsPerMonth * 2;
+        const existingBuckets = await tx.creditBucket.findMany({
+          where: {
+            userId,
+            type: "SUBSCRIPTION",
+            remainingAmount: { gt: 0 },
+          },
+        });
+        const totalRemaining = existingBuckets.reduce(
+          (sum, bucket) => sum + bucket.remainingAmount,
+          0,
+        );
+        const carryover = Math.min(totalRemaining, maxCarryover);
+        const expiredCredits = totalRemaining - carryover;
+
+        // Replace prior-period buckets with the new period bucket.
+        await tx.creditBucket.updateMany({
+          where: {
+            userId,
+            type: "SUBSCRIPTION",
+            remainingAmount: { gt: 0 },
+          },
+          data: {
+            remainingAmount: 0,
+            expiresAt: periodStart,
+          },
+        });
+
+        const creditsToGrant = plan.creditsPerMonth;
+        const totalInitial = creditsToGrant + carryover;
+
+        const bucket = await tx.creditBucket.create({
+          data: {
+            userId,
+            type: "SUBSCRIPTION",
+            initialAmount: totalInitial,
+            remainingAmount: totalInitial,
+            expiresAt: periodEnd,
+            sourceType: "SUBSCRIPTION",
+            sourceId: subscription.id,
+            idempotencyKey,
+          },
+        });
+
+        const grant = await tx.creditGrant.create({
+          data: {
+            userId,
+            subscriptionId: subscription.id,
+            bucketId: bucket.id,
+            credits: totalInitial,
+            type: "SUBSCRIPTION",
+            reason: `Subscription credit grant for period ${periodStart.toISOString()}`,
+            expiresAt: periodEnd,
+            idempotencyKey,
+          },
+        });
+
+        // Carryover is already counted in Profile.credits; only add the new
+        // period allowance and remove any carryover above the cap.
+        await tx.profile.update({
+          where: { id: userId },
+          data: {
+            credits: {
+              increment: creditsToGrant - expiredCredits,
+            },
+          },
+        });
+
+        await tx.userSubscription.update({
+          where: { id: subscription.id },
+          data: {
+            creditsGrantedThisPeriod: {
+              increment: creditsToGrant,
+            },
+          },
+        });
+
+        return grant;
+      });
+    } catch (error) {
+      if (this.isUniqueConstraintError(error)) {
+        const concurrentGrant = await this.prisma.creditGrant.findUnique({
+          where: { idempotencyKey },
+        });
+        if (concurrentGrant) {
+          this.logger.log(`Credits already granted for invoice ${invoiceId}`);
+          return concurrentGrant;
+        }
+      }
+      throw error;
+    }
+  }
+
+  private isUniqueConstraintError(error: unknown): boolean {
+    return (error as { code?: string }).code === "P2002";
   }
 
   async getUserSubscription(userId: string) {

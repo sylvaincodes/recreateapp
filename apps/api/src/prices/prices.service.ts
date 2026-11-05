@@ -1,10 +1,7 @@
 import { Injectable, NotFoundException, BadRequestException } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service.js";
-import {
-  CreatePriceInput,
-  UpdatePriceInput,
-  ModelPrice,
-} from "@repo/shared";
+import { CreatePriceInput, UpdatePriceInput } from "@repo/shared";
 
 @Injectable()
 export class PricesService {
@@ -47,7 +44,10 @@ export class PricesService {
         resolution: dto.resolution ?? null,
         audio: dto.audio ?? null,
         pricePerUnitMicros: dto.pricePerUnitMicros,
-        pricingConfig: dto.pricingConfig ?? null,
+        pricingConfig:
+          dto.pricingConfig === undefined || dto.pricingConfig === null
+            ? Prisma.JsonNull
+            : (dto.pricingConfig as Prisma.InputJsonValue),
         variantKey: dto.variantKey,
         effectiveFrom: dto.effectiveFrom,
         effectiveTo: dto.effectiveTo ?? null,
@@ -71,7 +71,14 @@ export class PricesService {
         ...(dto.resolution !== undefined ? { resolution: dto.resolution } : {}),
         ...(dto.audio !== undefined ? { audio: dto.audio } : {}),
         ...(dto.pricePerUnitMicros !== undefined ? { pricePerUnitMicros: dto.pricePerUnitMicros } : {}),
-        ...(dto.pricingConfig !== undefined ? { pricingConfig: dto.pricingConfig } : {}),
+        ...(dto.pricingConfig !== undefined
+          ? {
+              pricingConfig:
+                dto.pricingConfig === null
+                  ? Prisma.JsonNull
+                  : (dto.pricingConfig as Prisma.InputJsonValue),
+            }
+          : {}),
         ...(dto.variantKey !== undefined ? { variantKey: dto.variantKey } : {}),
         ...(dto.effectiveTo !== undefined ? { effectiveTo: dto.effectiveTo } : {}),
       },

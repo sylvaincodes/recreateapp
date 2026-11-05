@@ -310,6 +310,62 @@ export class CreditsService {
     });
   }
 
+  async refundCreditsFromStripeRefund({
+    userId,
+    amount,
+    reason,
+    referenceId,
+  }: {
+    userId: string;
+    amount: number;
+    reason: string;
+    referenceId: string;
+  }): Promise<{ balance: number; refunded: number }> {
+    if (amount <= 0) {
+      throw new BadRequestException("Refund amount must be positive");
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const profile = await tx.profile.findUnique({
+        where: { id: userId },
+      });
+
+      if (!profile) {
+        throw new NotFoundException(`Profile ${userId} not found`);
+      }
+
+      const newBalance = profile.credits - amount;
+
+      await tx.profile.update({
+        where: { id: userId },
+        data: { credits: newBalance },
+      });
+
+      await tx.creditTransaction.create({
+        data: {
+          userId,
+          type: CreditTransactionType.REFUND,
+          amount,
+          balanceAfter: newBalance,
+          ...(referenceId ? { referenceId } : {}),
+          ...(reason ? { reason } : {}),
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actor: userId,
+          action: "credits.refund",
+          entity: "Profile",
+          entityId: userId,
+          after: { credits: newBalance, refunded: amount },
+        },
+      });
+
+      return { balance: newBalance, refunded: amount };
+    });
+  }
+
   async refundCreditsToBuckets({
     userId,
     allocationId,

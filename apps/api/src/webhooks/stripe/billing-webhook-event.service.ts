@@ -52,6 +52,16 @@ export class BillingWebhookEventService {
     });
   }
 
+  async release(provider: BillingProvider, providerEventId: string) {
+    return this.prisma.billingWebhookEvent.deleteMany({
+      where: {
+        provider,
+        providerEventId,
+        processedAt: null,
+      },
+    });
+  }
+
   async getAll() {
     return this.prisma.billingWebhookEvent.findMany({
       orderBy: { createdAt: "desc" },

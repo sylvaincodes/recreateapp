@@ -21,6 +21,7 @@ export interface BillingProvider {
     successUrl: string;
     cancelUrl: string;
     mode: "subscription" | "payment";
+    metadata?: Record<string, string>;
   }): Promise<{ sessionId: string; sessionUrl: string | null }>;
 
   // Subscription lifecycle
@@ -35,6 +36,12 @@ export interface BillingProvider {
     amountCents: number;
     status: string;
   }>;
+
+  // Portal
+  createPortalSession(params: {
+    customerId: string;
+    returnUrl: string;
+  }): Promise<{ portalUrl: string }>;
 
   // Refund
   createRefund(params: {
