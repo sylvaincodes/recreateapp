@@ -57,18 +57,18 @@ async function probeDimensions(path: string) {
 }
 
 describe("watermark layout", () => {
-  const watermark = { width: 965, height: 230 };
+  const watermark = { width: 1178, height: 302 };
 
   it("computes top-left placement for 720x1280", () => {
     const layout = buildWatermarkLayout({ width: 720, height: 1280 }, watermark);
 
     expect(layout).toMatchObject({
-      overlayWidth: 130,
-      overlayHeight: 31,
+      overlayWidth: 518,
+      overlayHeight: 133,
       overlayX: 36,
       overlayY: 90,
     });
-    expect(layout.filter).toContain("[1:v]scale=130:31");
+    expect(layout.filter).toContain("[1:v]scale=518:133");
     expect(layout.filter).toContain("colorchannelmixer=aa=0.7");
     expect(layout.filter).toContain("overlay=36:90");
   });
@@ -77,8 +77,8 @@ describe("watermark layout", () => {
     const layout = buildWatermarkLayout({ width: 1080, height: 1920 }, watermark);
 
     expect(layout).toMatchObject({
-      overlayWidth: 194,
-      overlayHeight: 46,
+      overlayWidth: 778,
+      overlayHeight: 199,
       overlayX: 54,
       overlayY: 134,
     });
@@ -137,7 +137,7 @@ describe("ffmpeg watermarking", () => {
     });
     expect(result.width).toBe(720);
     expect(result.height).toBe(1280);
-    expect(result.layout.overlayWidth).toBe(130);
+    expect(result.layout.overlayWidth).toBe(518);
   }, 30_000);
 
   it("keeps 1080x1920 dimensions", async () => {
@@ -154,7 +154,7 @@ describe("ffmpeg watermarking", () => {
     });
     expect(result.width).toBe(1080);
     expect(result.height).toBe(1920);
-    expect(result.layout.overlayWidth).toBe(194);
+    expect(result.layout.overlayWidth).toBe(778);
   }, 30_000);
 
   it("rejects invalid input", async () => {

@@ -47,6 +47,6 @@ export const DEFAULT_WATERMARK_CONFIG: WatermarkConfig = {
   position: "top-left",
   marginLeftRatio: 0.05,
   marginTopRatio: 0.07,
-  widthRatio: 0.18,
+  widthRatio: 0.72,
   opacity: 0.7,
 };

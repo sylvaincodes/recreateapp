@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ReferenceSyntax } from './placeholders.ts';
+import type { ReferenceSyntax, } from './placeholders.ts';
 import { placeholderKeySchema } from './placeholders.ts';
 import { slugSchema } from './slug.ts';
 
