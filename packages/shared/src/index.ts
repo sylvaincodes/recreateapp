@@ -1,11 +1,11 @@
 import { z } from 'zod';
-import type { ReferenceSyntax, } from './placeholders.ts';
-import { placeholderKeySchema } from './placeholders.ts';
-import { slugSchema } from './slug.ts';
+import type { ReferenceSyntax, } from './placeholders.js';
+import { placeholderKeySchema } from './placeholders.js';
+import { slugSchema } from './slug.js';
 
-export * from './placeholders.ts';
-export * from './pricing.ts';
-export * from './slug.ts';
+export * from './placeholders.js';
+export * from './pricing.js';
+export * from './slug.js';
 
 // ============================================================================
 // Template Input (shared between web and API)

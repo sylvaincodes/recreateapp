@@ -13,13 +13,19 @@ import {
 } from "./watermark.types.js";
 
 export class WatermarkError extends Error {
+  public readonly code: WatermarkErrorCode;
+  public readonly details?: string;
+
   constructor(
-    public readonly code: WatermarkErrorCode,
+    code: WatermarkErrorCode,
     message: string,
-    public readonly details?: string,
+    details?: string,
   ) {
     super(message);
+
     this.name = "WatermarkError";
+    this.code = code;
+    this.details = details;
   }
 }
 

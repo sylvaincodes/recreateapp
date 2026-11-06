@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   calculateCreditCost,
   resolveCreditCost,
-  resolveProviderCost,
-  resolveCustomerPrice,
   resolveCredits,
+  resolveCustomerPrice,
   resolveMarkupPercent,
   resolveMegapixels,
   resolvePricingSnapshot,
+  resolveProviderCost,
   selectModelPrice,
 } from "./pricing.js";
 
@@ -238,7 +238,15 @@ describe("resolveMarkupPercent", () => {
 
   it("uses model-specific override when available", () => {
     const result = resolveMarkupPercent({
-      modelMarkupOverride: { markupPercent: 50 },
+      modelMarkupOverride: {
+  id: "override-1",
+  modelId: "model-1",
+  markupPercent: 50,
+  effectiveFrom: "2026-01-01T00:00:00.000Z",
+  createdBy: "user-1",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+},
       defaultMarkupPercent: 30,
     });
     expect(result.markupPercent).toBe(50);

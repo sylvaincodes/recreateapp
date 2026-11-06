@@ -20,6 +20,8 @@ This directory is the source of truth for how Recreate is built, priced, operate
 | Review security posture | [SECURITY.md](./SECURITY.md) |
 | Respond to an incident | [OPERATIONS_RUNBOOK.md](./OPERATIONS_RUNBOOK.md) |
 | Run tests | [TESTING.md](./TESTING.md) |
+| Test locally with Stripe and ffmpeg | [TESTING_LOCALHOST.md](./TESTING_LOCALHOST.md) |
+| Stripe integration and local webhooks | [STRIPE.md](./STRIPE.md) |
 | Decide whether the platform is launch-ready | [PRODUCTION_CHECKLIST.md](./PRODUCTION_CHECKLIST.md) |
 
 ## Pricing and unit economics

@@ -160,6 +160,58 @@ The worker captures by writing a ledger row directly instead of calling
 | Worker restart during processing | `recoverStuckGenerations` fails and refunds `PROCESSING` jobs, or retries `QUEUED` jobs |
 | `AMBIGUOUS_SUBMISSION` | Queues a poll using the stored request ID |
 
+## FFmpeg video processing
+
+Each app runs system ffmpeg and ffprobe at runtime. The Dockerfiles install ffmpeg
+in the `node:22-slim` runtime stage, and `WATERMARK_PATH` points to the copied logo
+asset (`apps/api/assets/watermark.png` / `apps/worker/assets/watermark.png`).
+
+### Watermark placement
+
+Shared config lives in `packages/shared/src/video/watermark.types.ts`:
+
+- Position: top-left
+- Left margin: `5%` of video width
+- Top margin: `7%` of video height
+- Width: `72%` of video width
+- Opacity: `0.70` applied via `colorchannelmixer=aa=0.70`
+- Output dimensions: unchanged (base video is not scaled)
+
+### Filter graph
+
+```
+[1:v]scale=W:H,format=rgba,colorchannelmixer=aa=0.70[wm];
+[0:v][wm]overlay=X:Y:format=auto:eof_action=repeat[v]
+```
+
+The overlay input is a single PNG; `eof_action=repeat` holds the frame for the full
+video duration without `-loop 1` or `-shortest`. Audio is copied through with
+`-c:a copy -map 0:a?`.
+
+### FFmpeg args
+
+```
+-hide_banner -loglevel error -y -i <input> -i <watermark>
+-filter_complex <filter>
+-map [v] -map 0:a?
+-c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p
+-c:a copy -movflags +faststart <output>
+```
+
+### Environment
+
+| Variable | Purpose |
+| --- | --- |
+| `FFMPEG_PATH` | Path to ffmpeg; defaults to `ffmpeg` on PATH |
+| `FFPROBE_PATH` | Path to ffprobe; defaults to `ffprobe` on PATH |
+| `WATERMARK_PATH` | Path to the watermark PNG asset |
+
+### Failure handling
+
+Watermarking is fail-closed. If ffmpeg is missing, fails mid-processing, or the input
+is not a valid video, the generation fails and credits are refunded. No clean/unwatermarked
+asset is exposed.
+
 ## Known pipeline gaps
 
 1. **The API path is active, the worker path is not connected to generation creation.**
