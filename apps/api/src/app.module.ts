@@ -22,6 +22,8 @@ import { BillingModule } from "./billing/billing.module.js";
 import { SubscriptionsModule } from "./subscriptions/subscriptions.module.js";
 import { CreditPacksModule } from "./credit-packs/credit-packs.module.js";
 import { StripeWebhookModule } from "./webhooks/stripe/stripe-webhook.module.js";
+import { ModerationModule } from "./moderation/moderation.module.js";
+import { SupportModule } from "./support/support.module.js";
 
 @Module({
   imports: [
@@ -46,6 +48,8 @@ import { StripeWebhookModule } from "./webhooks/stripe/stripe-webhook.module.js"
     SubscriptionsModule,
     CreditPacksModule,
     StripeWebhookModule,
+    ModerationModule,
+    SupportModule,
   ],
   controllers: [HealthController],
   providers: [],

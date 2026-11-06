@@ -74,5 +74,5 @@ export default function AdminAccountsPage() {
     )
   }
 
-  return <AccountsTable session={null} users={users} />
+  return <AccountsTable users={users} />
 }

@@ -108,6 +108,7 @@ export class TemplatesController {
 
   @Delete(":id")
   @ApiOperation({ summary: "Delete template (drafts only)" })
+  @Roles("ADMIN")
   async delete(@Param("id", new ParseUUIDPipe()) id: string) {
     await this.templatesService.deleteTemplate(id);
     return { message: "Template deleted" };

@@ -456,6 +456,11 @@ export const api = {
     },
     accounts: {
       getAll: () => apiRequestWithCache<AdminUser[]>("/admin/accounts"),
+      changeRole: (id: string, role: string) =>
+        apiRequestWithCache<AdminUser>(`/admin/accounts/${id}/role`, {
+          method: "PATCH",
+          body: JSON.stringify({ role }),
+        }),
     },
     me: getMe,
   },
@@ -535,5 +540,82 @@ export const api = {
   },
   plans: {
     getAll: () => apiRequestWithCache<SubscriptionPlan[]>("/plans"),
+  },
+  moderation: {
+    reports: () =>
+      apiRequestWithCache<
+        Array<{
+          id: string
+          storageKey: string
+          kind: string
+          mimeType: string
+          size: number
+          moderationStatus: string
+          createdAt: string
+          owner: string
+          reportedAt: string
+        }>
+      >("/admin/moderation/reports"),
+    hideContent: (id: string, reason?: string) =>
+      apiRequestWithCache(
+        `/admin/moderation/content/${id}/hide`,
+        {
+          method: "POST",
+          body: JSON.stringify({ reason }),
+        },
+      ),
+    suspendUser: (id: string, reason?: string) =>
+      apiRequestWithCache(
+        `/admin/moderation/users/${id}/suspend`,
+        {
+          method: "POST",
+          body: JSON.stringify({ reason }),
+        },
+      ),
+    restoreUser: (id: string, reason?: string) =>
+      apiRequestWithCache(
+        `/admin/moderation/users/${id}/restore`,
+        {
+          method: "POST",
+          body: JSON.stringify({ reason }),
+        },
+      ),
+  },
+  support: {
+    getUserProfile: (id: string) =>
+      apiRequestWithCache<{
+        id: string
+        email: string
+        role: string
+        status: string
+        credits: number
+        createdAt: string
+        updatedAt: string
+      }>(`/admin/support/users/${id}`),
+    getUserGenerations: (id: string, limit?: number) =>
+      apiRequestWithCache<{
+        id: string
+        status: string
+        templateId: string
+        templateVersionId: string
+        modelId: string
+        creditsReserved: number
+        creditsSpent: number
+        failureReason: string | null
+        createdAt: string
+        completedAt: string | null
+      }[]>(`/admin/support/users/${id}/generations`, undefined),
+    grantCredits: (data: {
+      userId: string
+      amount: number
+      reason: string
+    }) =>
+      apiRequestWithCache<{ balance: number; adjusted: number }>(
+        "/admin/support/credits/grant",
+        {
+          method: "POST",
+          body: JSON.stringify(data),
+        },
+      ),
   },
 }

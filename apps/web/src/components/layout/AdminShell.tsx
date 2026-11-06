@@ -1,8 +1,7 @@
 "use client"
 
-import Link from "next/link"
-import { usePathname, useRouter } from "next/navigation"
-import { useEffect, useState } from "react"
+import { ApiError, api } from "@/lib/api"
+import { authClient } from "@/lib/auth-client"
 import {
   ArrowLeft,
   Boxes,
@@ -15,8 +14,9 @@ import {
   X,
   Zap,
 } from "lucide-react"
-import { ApiError, api } from "@/lib/api"
-import { authClient } from "@/lib/auth-client"
+import Link from "next/link"
+import { usePathname, useRouter } from "next/navigation"
+import { useEffect, useState } from "react"
 
 const adminNavItems = [
   { href: "/admin", label: "Dashboard", icon: LayoutDashboard, exact: true },
@@ -52,7 +52,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       .me()
       .then((profile) => {
         if (cancelled) return
-        if (profile.role === "ADMIN") {
+        if (profile.role === "ADMIN" || profile.role === "TEMPLATE_EDITOR" || profile.role === "SUPPORT" || profile.role === "MODERATOR") {
           setStatus("authorized")
           return
         }

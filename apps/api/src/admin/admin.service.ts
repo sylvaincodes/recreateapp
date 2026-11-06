@@ -1,13 +1,16 @@
-import { Injectable } from "@nestjs/common";
-import type {
-  AdminStats,
-  AdminUser,
-} from "@repo/shared";
+import { Injectable, Logger, NotFoundException, BadRequestException, ForbiddenException } from "@nestjs/common";
+import type { AdminStats, AdminUser, Role } from "@repo/shared";
 import { PrismaService } from "../prisma/prisma.service.js";
+import { AuditLogsService } from "../audit-logs/audit-logs.service.js";
 
 @Injectable()
 export class AdminService {
-  constructor(private readonly prisma: PrismaService) {}
+  private readonly logger = new Logger(AdminService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly auditLogs: AuditLogsService,
+  ) {}
 
   async getStats(): Promise<AdminStats> {
     const [
@@ -117,5 +120,53 @@ export class AdminService {
       generationsCount: 0,
       uploadsCount: 0,
     }));
+  }
+
+  async changeRole(userId: string, role: Role, actorId: string) {
+    const target = await this.prisma.profile.findUnique({
+      where: { id: userId },
+    });
+
+    if (!target) {
+      throw new NotFoundException(`Profile ${userId} not found`);
+    }
+
+    if (target.role === role) {
+      throw new BadRequestException(`User already has role ${role}`);
+    }
+
+    // Self-lockout prevention: an admin cannot remove their own ADMIN role
+    // if they are the only remaining admin.
+    if (userId === actorId && role !== "ADMIN" && target.role === "ADMIN") {
+      const adminCount = await this.prisma.profile.count({
+        where: { role: "ADMIN" },
+      });
+      if (adminCount <= 1) {
+        throw new ForbiddenException(
+          "Cannot remove your own admin role: you are the only administrator",
+        );
+      }
+    }
+
+    const updated = await this.prisma.profile.update({
+      where: { id: userId },
+      data: { role },
+      select: { id: true, email: true, role: true, status: true },
+    });
+
+    await this.auditLogs.log(
+      actorId,
+      "user.role.change",
+      "Profile",
+      userId,
+      { role: target.role },
+      { role },
+    );
+
+    this.logger.log(
+      `Admin ${actorId} changed user ${userId} role from ${target.role} to ${role}`,
+    );
+
+    return updated;
   }
 }
