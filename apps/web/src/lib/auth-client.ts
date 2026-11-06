@@ -20,6 +20,12 @@ if (!NEON_AUTH_BASE_URL) {
 // deep type recursion in @neondatabase/auth React adapter types.
 type AuthClientShape = {
   token(): Promise<{ data?: { token?: string }; error?: unknown } | null>;
+  getSession(): Promise<{
+    data?: {
+      user?: { id: string; email: string; name?: string | null } | null;
+    } | null;
+    error?: unknown;
+  } | null>;
   signIn: {
     email: (data: {
       email: string;

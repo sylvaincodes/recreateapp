@@ -3,7 +3,7 @@
 import Link from "next/link"
 import Image from "next/image"
 import { useRouter } from "next/navigation"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Menu, LogOut } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { authClient } from "@/lib/auth-client"
@@ -32,7 +32,25 @@ export function Navbar({
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
+  const [isLoggedIn, setIsLoggedIn] = useState(false)
   const isAdmin = !!session
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const result = await authClient.getSession()
+        if (!cancelled && result?.data?.user) {
+          setIsLoggedIn(true)
+        }
+      } catch {
+        // Treat session lookup failures as logged out.
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   const handleSignOut = async () => {
     await authClient.signOut()
@@ -99,12 +117,19 @@ export function Navbar({
                 </Link>
               ))}
               <div className="flex items-center gap-3">
-                <Link href="/auth/signin">
-                  <Button variant="outline" size="sm" className="h-9 px-3">
-                    Sign in
-                  </Button>
-                </Link>
-
+                {isLoggedIn ? (
+                  <Link href="/dashboard">
+                    <Button variant="outline" size="sm" className="h-9 px-3">
+                      Dashboard
+                    </Button>
+                  </Link>
+                ) : (
+                  <Link href="/auth/signin">
+                    <Button variant="outline" size="sm" className="h-9 px-3">
+                      Sign in
+                    </Button>
+                  </Link>
+                )}
               </div>
             </div>
           )}
@@ -148,10 +173,13 @@ export function Navbar({
               </div>
             ) : (
               <div className="flex flex-col gap-2 px-3 py-2 rounded-lg border border-line/50">
-                <Link href="/auth/signin" className="text-sm text-muted hover:text-accent transition-colors">
-                  Sign in
+                <Link
+                  href={isLoggedIn ? "/dashboard" : "/auth/signin"}
+                  onClick={() => setOpen(false)}
+                  className="text-sm text-muted hover:text-accent transition-colors"
+                >
+                  {isLoggedIn ? "Dashboard" : "Sign in"}
                 </Link>
-
               </div>
             )}
           </div>

@@ -160,6 +160,7 @@ export class StripeWebhookController {
       this.mapSubscriptionStatus(subscription.status),
       period.start,
       period.end,
+      this.isCancelAtPeriodEnd(subscription, period.end),
     );
   }
 
@@ -454,6 +455,22 @@ export class StripeWebhookController {
     }
 
     this.logger.warn(`Invoice ${invoice.id} has no matching plan line item`);
+  }
+
+  private isCancelAtPeriodEnd(
+    subscription: Stripe.Subscription,
+    periodEnd?: Date,
+  ): boolean {
+    if (subscription.status === "canceled") return false;
+    if (subscription.cancel_at_period_end) return true;
+    if (subscription.cancel_at === null) return false;
+    if (!periodEnd) return true;
+
+    // Stripe API 2026-10-28.endive expresses portal period-end cancellations
+    // through cancel_at while cancel_at_period_end stays false.
+    return (
+      Math.abs(subscription.cancel_at * 1000 - periodEnd.getTime()) <= 60_000
+    );
   }
 
   private getSubscriptionPeriod(subscription: Stripe.Subscription): {

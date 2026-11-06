@@ -115,6 +115,7 @@ export class SubscriptionsService {
     status: SubscriptionStatus,
     currentPeriodStart?: Date,
     currentPeriodEnd?: Date,
+    cancelAtPeriodEnd?: boolean,
   ) {
     const subscription = await this.prisma.userSubscription.findFirst({
       where: {
@@ -130,6 +131,9 @@ export class SubscriptionsService {
       return null;
     }
 
+    const resolvedCancelAtPeriodEnd =
+      status === "CANCELED" ? false : cancelAtPeriodEnd;
+
     return this.prisma.userSubscription.update({
       where: { id: subscription.id },
       data: {
@@ -138,6 +142,9 @@ export class SubscriptionsService {
         providerSubscriptionId,
         ...(currentPeriodStart ? { currentPeriodStart } : {}),
         ...(currentPeriodEnd ? { currentPeriodEnd } : {}),
+        ...(resolvedCancelAtPeriodEnd !== undefined
+          ? { cancelAtPeriodEnd: resolvedCancelAtPeriodEnd }
+          : {}),
       },
     });
   }
@@ -246,6 +253,7 @@ export class SubscriptionsService {
         data: {
           planId: plan.id,
           status: "ACTIVE",
+          cancelAtPeriodEnd: false,
           providerCustomerId,
           providerSubscriptionId,
           currentPeriodStart,
@@ -260,6 +268,7 @@ export class SubscriptionsService {
         userId,
         planId: plan.id,
         status: "ACTIVE",
+        cancelAtPeriodEnd: false,
         currentPeriodStart,
         currentPeriodEnd,
         providerCustomerId,

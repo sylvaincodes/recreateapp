@@ -322,7 +322,9 @@ export function CreditsPanel({ balance }: { balance: number }) {
           {activeSubscription ? (
             <div className="mt-5 space-y-3 text-sm text-muted">
               <div className="flex items-center justify-between gap-4 border-b border-line pb-3">
-                <span>Renews</span>
+                <span>
+                  {activeSubscription.cancelAtPeriodEnd ? "Ends" : "Renews"}
+                </span>
                 <span className="font-medium text-foreground">
                   {formatDate(activeSubscription.currentPeriodEnd)}
                 </span>
