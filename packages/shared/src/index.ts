@@ -322,6 +322,7 @@ export type Permission =
   | "templates:create"
   | "templates:update"
   | "templates:publish"
+  | "templates:unpublish"
   | "templates:delete"
   | "moderation:read"
   | "moderation:action"
@@ -332,7 +333,10 @@ export type Permission =
   | "support:credits_grant"
   | "settings:manage"
   | "billing:manage"
-  | "audit_logs:read";
+  | "audit_logs:read"
+  | "assets:read"
+  | "categories:read"
+  | "models:read";
 
 export const ALL_PERMISSIONS: Permission[] = [
   "users:read",
@@ -342,6 +346,7 @@ export const ALL_PERMISSIONS: Permission[] = [
   "templates:create",
   "templates:update",
   "templates:publish",
+  "templates:unpublish",
   "templates:delete",
   "moderation:read",
   "moderation:action",
@@ -353,6 +358,9 @@ export const ALL_PERMISSIONS: Permission[] = [
   "settings:manage",
   "billing:manage",
   "audit_logs:read",
+  "assets:read",
+  "categories:read",
+  "models:read",
 ];
 
 export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
@@ -362,6 +370,10 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "templates:create",
     "templates:update",
     "templates:publish",
+    "templates:unpublish",
+    "assets:read",
+    "categories:read",
+    "models:read",
   ],
   MODERATOR: [
     "templates:read",
@@ -369,12 +381,16 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "moderation:action",
     "moderation:suspend_users",
     "generations:read_all",
+    "categories:read",
+    "models:read",
   ],
   SUPPORT: [
     "users:read",
     "generations:read_all",
     "support:access",
     "support:credits_grant",
+    "categories:read",
+    "models:read",
   ],
   USER: [],
 };

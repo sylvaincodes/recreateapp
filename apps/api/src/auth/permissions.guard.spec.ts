@@ -48,7 +48,67 @@ describe("PermissionsGuard", () => {
   it("passes when user has required permissions (TEMPLATE_EDITOR)", () => {
     const { context } = makeContext(
       { role: Role.TEMPLATE_EDITOR },
-      ["templates:create", "templates:publish"],
+      ["templates:create", "templates:publish", "templates:unpublish"],
+    );
+    const result = guard.canActivate(context);
+    expect(result).toBe(true);
+  });
+
+  it("passes when TEMPLATE_EDITOR has templates:unpublish", () => {
+    const { context } = makeContext(
+      { role: Role.TEMPLATE_EDITOR },
+      ["templates:unpublish"],
+    );
+    const result = guard.canActivate(context);
+    expect(result).toBe(true);
+  });
+
+  it("throws 403 when MODERATOR tries to unpublish templates", () => {
+    const { context } = makeContext(
+      { role: Role.MODERATOR },
+      ["templates:unpublish"],
+    );
+    expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
+  });
+
+  it("throws 403 when SUPPORT tries to unpublish templates", () => {
+    const { context } = makeContext(
+      { role: Role.SUPPORT },
+      ["templates:unpublish"],
+    );
+    expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
+  });
+
+  it("passes when TEMPLATE_EDITOR has assets:read", () => {
+    const { context } = makeContext(
+      { role: Role.TEMPLATE_EDITOR },
+      ["assets:read"],
+    );
+    const result = guard.canActivate(context);
+    expect(result).toBe(true);
+  });
+
+  it("throws 403 when USER tries to access assets:read", () => {
+    const { context } = makeContext(
+      { role: Role.USER },
+      ["assets:read"],
+    );
+    expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
+  });
+
+  it("passes when MODERATOR has models:read", () => {
+    const { context } = makeContext(
+      { role: Role.MODERATOR },
+      ["models:read"],
+    );
+    const result = guard.canActivate(context);
+    expect(result).toBe(true);
+  });
+
+  it("passes when SUPPORT has categories:read", () => {
+    const { context } = makeContext(
+      { role: Role.SUPPORT },
+      ["categories:read"],
     );
     const result = guard.canActivate(context);
     expect(result).toBe(true);

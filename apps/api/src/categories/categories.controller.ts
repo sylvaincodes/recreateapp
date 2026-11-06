@@ -28,13 +28,13 @@ export class CategoriesController {
   constructor(private readonly categoriesService: CategoriesService) {}
 
   @Get()
-  @Permissions("settings:manage")
+  @Permissions("categories:read")
   async getAll() {
     return this.categoriesService.getAll();
   }
 
   @Get(":id")
-  @Permissions("settings:manage")
+  @Permissions("categories:read")
   async getById(@Param("id", new ParseUUIDPipe()) id: string) {
     return this.categoriesService.getById(id);
   }

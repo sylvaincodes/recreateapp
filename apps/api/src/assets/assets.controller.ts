@@ -15,13 +15,13 @@ export class AssetsController {
   constructor(private readonly assetsService: AssetsService) {}
 
   @Get()
-  @Permissions("settings:manage")
+  @Permissions("assets:read")
   async getAll() {
     return this.assetsService.getAll();
   }
 
   @Get(":id")
-  @Permissions("settings:manage")
+  @Permissions("assets:read")
   async getById(@Param("id", new ParseUUIDPipe()) id: string) {
     return this.assetsService.getById(id);
   }

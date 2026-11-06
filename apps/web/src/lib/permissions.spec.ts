@@ -15,11 +15,12 @@ describe("Frontend permission mapping", () => {
   it("ADMIN has all permissions", () => {
     const allPerms: Permission[] = [
       "users:read", "users:manage_roles", "users:suspend",
-      "templates:read", "templates:create", "templates:update", "templates:publish", "templates:delete",
+      "templates:read", "templates:create", "templates:update", "templates:publish", "templates:unpublish", "templates:delete",
       "moderation:read", "moderation:action", "moderation:suspend_users",
       "generations:read", "generations:read_all",
       "support:access", "support:credits_grant",
       "settings:manage", "billing:manage", "audit_logs:read",
+      "assets:read", "categories:read", "models:read",
     ];
     for (const perm of allPerms) {
       expect(hasPermission("ADMIN", perm)).toBe(true);
@@ -31,7 +32,11 @@ describe("Frontend permission mapping", () => {
     expect(hasPermission("TEMPLATE_EDITOR", "templates:create")).toBe(true);
     expect(hasPermission("TEMPLATE_EDITOR", "templates:update")).toBe(true);
     expect(hasPermission("TEMPLATE_EDITOR", "templates:publish")).toBe(true);
+    expect(hasPermission("TEMPLATE_EDITOR", "templates:unpublish")).toBe(true);
     expect(hasPermission("TEMPLATE_EDITOR", "templates:delete")).toBe(false);
+    expect(hasPermission("TEMPLATE_EDITOR", "assets:read")).toBe(true);
+    expect(hasPermission("TEMPLATE_EDITOR", "categories:read")).toBe(true);
+    expect(hasPermission("TEMPLATE_EDITOR", "models:read")).toBe(true);
     expect(hasPermission("TEMPLATE_EDITOR", "users:read")).toBe(false);
     expect(hasPermission("TEMPLATE_EDITOR", "users:manage_roles")).toBe(false);
     expect(hasPermission("TEMPLATE_EDITOR", "settings:manage")).toBe(false);
@@ -45,6 +50,9 @@ describe("Frontend permission mapping", () => {
     expect(hasPermission("MODERATOR", "moderation:suspend_users")).toBe(true);
     expect(hasPermission("MODERATOR", "templates:create")).toBe(false);
     expect(hasPermission("MODERATOR", "templates:publish")).toBe(false);
+    expect(hasPermission("MODERATOR", "templates:unpublish")).toBe(false);
+    expect(hasPermission("MODERATOR", "categories:read")).toBe(true);
+    expect(hasPermission("MODERATOR", "models:read")).toBe(true);
     expect(hasPermission("MODERATOR", "users:manage_roles")).toBe(false);
   });
 
@@ -53,8 +61,12 @@ describe("Frontend permission mapping", () => {
     expect(hasPermission("SUPPORT", "generations:read_all")).toBe(true);
     expect(hasPermission("SUPPORT", "support:access")).toBe(true);
     expect(hasPermission("SUPPORT", "support:credits_grant")).toBe(true);
-    expect(hasPermission("SUPPORT", "users:manage_roles")).toBe(false);
+    expect(hasPermission("SUPPORT", "categories:read")).toBe(true);
+    expect(hasPermission("SUPPORT", "models:read")).toBe(true);
     expect(hasPermission("SUPPORT", "templates:create")).toBe(false);
+    expect(hasPermission("SUPPORT", "templates:unpublish")).toBe(false);
+    expect(hasPermission("SUPPORT", "assets:read")).toBe(false);
+    expect(hasPermission("SUPPORT", "users:manage_roles")).toBe(false);
     expect(hasPermission("SUPPORT", "billing:manage")).toBe(false);
     expect(hasPermission("SUPPORT", "settings:manage")).toBe(false);
   });
@@ -62,8 +74,10 @@ describe("Frontend permission mapping", () => {
   it("USER has no permissions", () => {
     const allPerms: Permission[] = [
       "users:read", "users:manage_roles", "templates:read", "templates:create",
+      "templates:publish", "templates:unpublish",
       "moderation:read", "generations:read_all", "support:access",
       "settings:manage", "billing:manage",
+      "assets:read", "categories:read", "models:read",
     ];
     for (const perm of allPerms) {
       expect(hasPermission("USER", perm)).toBe(false);
@@ -77,6 +91,7 @@ describe("getNavItemsForRole", () => {
     const hrefs = items.map((i) => i.href);
     expect(hrefs).toContain("/admin/templates");
     expect(hrefs).toContain("/admin/templates/new");
+    expect(hrefs).toContain("/admin/models");
     expect(hrefs).not.toContain("/admin/accounts");
     expect(hrefs).not.toContain("/admin/settings");
     expect(hrefs).not.toContain("/admin/moderation");
@@ -86,6 +101,7 @@ describe("getNavItemsForRole", () => {
     const items = getNavItemsForRole("MODERATOR");
     const hrefs = items.map((i) => i.href);
     expect(hrefs).toContain("/admin/moderation");
+    expect(hrefs).toContain("/admin/models");
     expect(hrefs).not.toContain("/admin/templates/new");
     expect(hrefs).not.toContain("/admin/accounts");
   });
@@ -95,6 +111,7 @@ describe("getNavItemsForRole", () => {
     const hrefs = items.map((i) => i.href);
     expect(hrefs).toContain("/admin/support");
     expect(hrefs).toContain("/admin/accounts");
+    expect(hrefs).toContain("/admin/models");
     expect(hrefs).not.toContain("/admin/templates/new");
     expect(hrefs).not.toContain("/admin/settings");
   });
@@ -105,8 +122,8 @@ describe("getNavItemsForRole", () => {
     expect(hrefs).toContain("/admin");
     expect(hrefs).toContain("/admin/templates");
     expect(hrefs).toContain("/admin/accounts");
+    expect(hrefs).toContain("/admin/models");
     expect(hrefs).toContain("/admin/settings");
-    expect(hrefs).toContain("/admin/billing".replace("/billing", ""));
     expect(items.length).toBeGreaterThan(5);
   });
 });
@@ -127,6 +144,12 @@ describe("canAccessPage", () => {
     expect(canAccessPage("TEMPLATE_EDITOR", "/admin/templates/new")).toBe(true);
   });
 
+  it("allows TEMPLATE_EDITOR and MODERATOR and SUPPORT access to models", () => {
+    expect(canAccessPage("TEMPLATE_EDITOR", "/admin/models")).toBe(true);
+    expect(canAccessPage("MODERATOR", "/admin/models")).toBe(true);
+    expect(canAccessPage("SUPPORT", "/admin/models")).toBe(true);
+  });
+
   it("denies MODERATOR access to template creation", () => {
     expect(canAccessPage("MODERATOR", "/admin/templates/new")).toBe(false);
   });
@@ -134,6 +157,7 @@ describe("canAccessPage", () => {
   it("denies USER access to all admin pages", () => {
     expect(canAccessPage("USER", "/admin/templates")).toBe(false);
     expect(canAccessPage("USER", "/admin")).toBe(false);
+    expect(canAccessPage("USER", "/admin/models")).toBe(false);
   });
 });
 
@@ -148,6 +172,10 @@ describe("getRequiredPermission", () => {
 
   it("returns templates:create for /admin/templates/new", () => {
     expect(getRequiredPermission("/admin/templates/new")).toBe("templates:create");
+  });
+
+  it("returns models:read for /admin/models", () => {
+    expect(getRequiredPermission("/admin/models")).toBe("models:read");
   });
 
   it("returns templates:update for /admin/templates/[id]/edit", () => {

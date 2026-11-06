@@ -30,7 +30,7 @@ export class ModelsController {
   constructor(private readonly modelsService: ModelsService) {}
 
   @Get()
-  @Permissions("settings:manage")
+  @Permissions("models:read")
   async getAll(
     @Query("status") status?: string,
     @Query("mode") mode?: string,
@@ -39,7 +39,7 @@ export class ModelsController {
   }
 
   @Get(":id")
-  @Permissions("settings:manage")
+  @Permissions("models:read")
   async getById(@Param("id", new ParseUUIDPipe()) id: string) {
     return this.modelsService.getById(id);
   }

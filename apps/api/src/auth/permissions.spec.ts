@@ -23,6 +23,10 @@ describe("Role permission mapping", () => {
     expect(editorPerms).toContain("templates:create");
     expect(editorPerms).toContain("templates:update");
     expect(editorPerms).toContain("templates:publish");
+    expect(editorPerms).toContain("templates:unpublish");
+    expect(editorPerms).toContain("assets:read");
+    expect(editorPerms).toContain("categories:read");
+    expect(editorPerms).toContain("models:read");
     expect(editorPerms).not.toContain("templates:delete");
     expect(editorPerms).not.toContain("users:read");
     expect(editorPerms).not.toContain("users:manage_roles");
@@ -39,9 +43,12 @@ describe("Role permission mapping", () => {
     expect(modPerms).toContain("moderation:action");
     expect(modPerms).toContain("moderation:suspend_users");
     expect(modPerms).toContain("generations:read_all");
+    expect(modPerms).toContain("categories:read");
+    expect(modPerms).toContain("models:read");
     expect(modPerms).not.toContain("templates:create");
     expect(modPerms).not.toContain("templates:update");
     expect(modPerms).not.toContain("templates:publish");
+    expect(modPerms).not.toContain("templates:unpublish");
     expect(modPerms).not.toContain("templates:delete");
     expect(modPerms).not.toContain("users:manage_roles");
     expect(modPerms).not.toContain("billing:manage");
@@ -54,12 +61,16 @@ describe("Role permission mapping", () => {
     expect(supportPerms).toContain("generations:read_all");
     expect(supportPerms).toContain("support:access");
     expect(supportPerms).toContain("support:credits_grant");
+    expect(supportPerms).toContain("categories:read");
+    expect(supportPerms).toContain("models:read");
     expect(supportPerms).not.toContain("users:manage_roles");
     expect(supportPerms).not.toContain("templates:read");
     expect(supportPerms).not.toContain("templates:create");
+    expect(supportPerms).not.toContain("templates:unpublish");
     expect(supportPerms).not.toContain("settings:manage");
     expect(supportPerms).not.toContain("billing:manage");
     expect(supportPerms).not.toContain("moderation:read");
+    expect(supportPerms).not.toContain("assets:read");
   });
 
   it("USER has no permissions", () => {

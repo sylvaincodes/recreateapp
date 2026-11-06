@@ -129,7 +129,7 @@ export class TemplatesController {
 
   @Post(":id/unpublish")
   @ApiOperation({ summary: "Unpublish template" })
-  @Permissions("templates:publish")
+  @Permissions("templates:unpublish")
   async unpublish(@Param("id", new ParseUUIDPipe()) id: string) {
     return this.templatesService.unpublishTemplate(id);
   }
