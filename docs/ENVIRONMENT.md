@@ -23,6 +23,9 @@ documentation and rotate any credential that has ever been committed.
 | `FAL_KEY` | For generations | fal.ai API key |
 | `STRIPE_SECRET_KEY` | Yes | Stripe secret key; the API env schema requires it and provider construction fails without it |
 | `STRIPE_WEBHOOK_SECRET` | For webhooks | Stripe webhook signing secret |
+| `FFMPEG_PATH` | For watermarking | Path to the ffmpeg binary; defaults to `ffmpeg` on PATH |
+| `FFPROBE_PATH` | For watermarking | Path to the ffprobe binary; defaults to `ffprobe` on PATH |
+| `WATERMARK_PATH` | For watermarking | Path to the watermark PNG asset; defaults to `assets/watermark.png` next to the app working directory |
 
 > Naming mismatch: `apps/api/.env.example` documents `R2_BUCKET` and
 > `R2_PUBLIC_BASE_URL`, but `StorageService` reads `R2_PUBLIC_BUCKET` and `R2_PUBLIC_URL`.
@@ -43,6 +46,9 @@ on invalid configuration. `DIRECT_URL` is used by Prisma CLI, not by the running
 | `QSTASH_NEXT_SIGNING_KEY` | Recommended | Next QStash signing key for rotation |
 | `WORKER_PORT` | No | Worker HTTP port, default `4001` |
 | `NODE_ENV` | No | Runtime environment |
+| `FFMPEG_PATH` | For watermarking | Path to the ffmpeg binary; defaults to `ffmpeg` on PATH |
+| `FFPROBE_PATH` | For watermarking | Path to the ffprobe binary; defaults to `ffprobe` on PATH |
+| `WATERMARK_PATH` | For watermarking | Path to the watermark PNG asset; defaults to `assets/watermark.png` next to the app working directory |
 
 The worker exposes QStash and fal.ai webhook receivers, so it must be reachable by both
 providers. Locally, use a tunnel (for example ngrok or Cloudflare Tunnel) and configure the

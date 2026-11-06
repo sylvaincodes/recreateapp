@@ -82,6 +82,7 @@ sequenceDiagram
     A->>F: fal.queue.result
     F-->>A: output URL
     A->>F: download output
+    A->>A: apply watermark if generation.watermarked is true
     A->>R: presigned PUT
     A->>D: Asset + COMPLETED
     Note over A,D: creditsSpent set, no CAPTURE transaction
@@ -155,6 +156,7 @@ The worker captures by writing a ledger row directly instead of calling
 | Provider timeout | API path fails after about 6 minutes; worker poll exhaustion fails |
 | No output URL | Generation fails and refunds |
 | R2 upload failure | Generation fails and refunds |
+| Watermark failure | Generation fails and refunds; no clean asset is exposed |
 | Worker restart during processing | `recoverStuckGenerations` fails and refunds `PROCESSING` jobs, or retries `QUEUED` jobs |
 | `AMBIGUOUS_SUBMISSION` | Queues a poll using the stored request ID |
 

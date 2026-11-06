@@ -1,8 +1,6 @@
-import {
-  Injectable,
-  Logger,
-  NotFoundException,
-} from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
+import { applyWatermark } from "@repo/shared/video";
+import { join } from "node:path";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { StorageService } from "./storage.service.js";
 
@@ -21,6 +19,7 @@ export class OutputStorageService {
     userId: string,
     videoUrl: string,
     generationId: string,
+    watermarked: boolean,
   ): Promise<string> {
     const response = await fetch(videoUrl);
     if (!response.ok) {
@@ -28,22 +27,34 @@ export class OutputStorageService {
     }
 
     const contentType = response.headers.get("content-type") ?? "video/mp4";
-    const buffer = await response.arrayBuffer();
+    let uploadBytes: Uint8Array = new Uint8Array(await response.arrayBuffer());
+    let uploadContentType = contentType;
+
+    if (watermarked) {
+      const watermarkPath =
+        process.env.WATERMARK_PATH ?? join(process.cwd(), "assets", "watermark.png");
+      const watermarkedVideo = await applyWatermark({
+        input: uploadBytes,
+        watermarkPath,
+      });
+      uploadBytes = watermarkedVideo.data;
+      uploadContentType = "video/mp4";
+    }
 
     const presigned = await this.storage.presign(
       {
         fileName: `generation-${generationId}.mp4`,
-        contentType: contentType as any,
+        contentType: uploadContentType,
         kind: "output",
-        size: buffer.byteLength,
+        size: uploadBytes.byteLength,
       },
       userId,
     );
 
     const putResponse = await fetch(presigned.uploadUrl, {
       method: "PUT",
-      body: Buffer.from(buffer),
-      headers: { "Content-Type": contentType },
+      body: uploadBytes,
+      headers: { "Content-Type": uploadContentType },
     });
 
     if (!putResponse.ok) {

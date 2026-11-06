@@ -30,7 +30,9 @@ export class GenerationsController {
   @Post()
   @ApiOperation({ summary: "Create a video generation (async)" })
   async create(
-    @Request() req: { profile: { id: string; authUserId: string } },
+    @Request() req: {
+      profile: { id: string; authUserId: string; role: string };
+    },
     @Body(
       new ZodValidationPipe(generateVideoRequestSchema),
     )
@@ -41,6 +43,7 @@ export class GenerationsController {
       templateId: dto.templateId,
       inputValues: dto.inputValues,
       idempotencyKey: dto.idempotencyKey,
+      role: req.profile.role,
     });
 
     return generation;

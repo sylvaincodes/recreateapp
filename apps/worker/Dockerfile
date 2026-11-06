@@ -19,9 +19,16 @@ FROM node:22-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 ENV WORKER_PORT=4001
+ENV FFMPEG_PATH=/usr/bin/ffmpeg
+ENV FFPROBE_PATH=/usr/bin/ffprobe
+ENV WATERMARK_PATH=/app/apps/worker/assets/watermark.png
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ffmpeg \
+  && rm -rf /var/lib/apt/lists/*
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/apps/worker/dist ./apps/worker/dist
 COPY --from=deps /app/apps/worker/prisma ./apps/worker/prisma
+COPY --from=deps /app/apps/worker/assets ./apps/worker/assets
 COPY --from=deps /app/apps/worker/package.json ./apps/worker/package.json
 EXPOSE 4001
 CMD ["node", "apps/worker/dist/main.js"]

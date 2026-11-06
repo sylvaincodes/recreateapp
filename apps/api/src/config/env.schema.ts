@@ -38,6 +38,9 @@ export const envSchema = z.object({
   LOCAL_STORAGE_DIR: optionalEnv,
   STRIPE_SECRET_KEY: optionalEnv,
   STRIPE_WEBHOOK_SECRET: optionalEnv,
+  FFMPEG_PATH: optionalEnv,
+  FFPROBE_PATH: optionalEnv,
+  WATERMARK_PATH: optionalEnv,
 });
 
 export type Env = z.infer<typeof envSchema>;

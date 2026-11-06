@@ -1,0 +1,244 @@
+import { describe, expect, it, beforeEach, vi } from "vitest";
+import { GenerationsService } from "./generations.service.js";
+import { GenerationStatus } from "@prisma/client";
+import { CreditsService } from "../credits/credits.service.js";
+import { StorageService } from "../storage/storage.service.js";
+import { AuditLogsService } from "../audit-logs/audit-logs.service.js";
+import { ModelsService } from "../models/models.service.js";
+import { PricingSettingsService } from "../pricing-settings/pricing-settings.service.js";
+import { MarkupOverridesService } from "../markup-overrides/markup-overrides.service.js";
+import { SubscriptionsService } from "../subscriptions/subscriptions.service.js";
+import { PrismaService } from "../prisma/prisma.service.js";
+import { applyWatermark } from "@repo/shared/video";
+
+vi.mock("@repo/shared/video", () => ({
+  applyWatermark: vi.fn(),
+}));
+
+const mockPrisma = {
+  template: { findUnique: vi.fn() },
+  generation: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
+  asset: { findUnique: vi.fn() },
+} as unknown as PrismaService;
+
+const mockCredits = { reserveCredits: vi.fn(), refundCredits: vi.fn() } as unknown as CreditsService;
+const mockStorage = { presign: vi.fn(), complete: vi.fn(), publicUrlForKey: vi.fn() } as unknown as StorageService;
+const mockAuditLogs = { log: vi.fn() } as unknown as AuditLogsService;
+const mockModels = { getById: vi.fn() } as unknown as ModelsService;
+const mockPricingSettings = { getCurrent: vi.fn() } as unknown as PricingSettingsService;
+const mockMarkupOverrides = { getForModel: vi.fn() } as unknown as MarkupOverridesService;
+const mockSubscriptions = { hasPaidSubscriptionInGoodStanding: vi.fn() } as unknown as SubscriptionsService;
+
+function makeService() {
+  return new GenerationsService(
+    mockPrisma,
+    mockCredits,
+    mockStorage,
+    mockAuditLogs,
+    mockModels,
+    mockPricingSettings,
+    mockMarkupOverrides,
+    mockSubscriptions,
+  );
+}
+
+const template = {
+  id: "template-1",
+  slug: "free-template",
+  status: "PUBLISHED",
+  publishedVersion: {
+  id: "version-1",
+  modelId: "model-1",
+  accessLevel: "FREE" as const,
+  resolution: null,
+  durationSec: 5,
+  negativePrompt: null,
+  inputs: [{ key: "name", type: "TEXT" }],
+  promptTemplate: "hello {{name}}",
+  model: { prices: [] },
+  },
+};
+
+const model = {
+  id: "model-1",
+  modelId: "fal-model",
+  providerKey: "fal",
+  displayName: "Model",
+  isActive: true,
+  capabilities: {},
+};
+
+const createdGeneration = {
+  id: "generation-1",
+  userId: "user-1",
+  templateId: "template-1",
+  templateVersionId: "version-1",
+  modelId: "model-1",
+  status: GenerationStatus.QUEUED,
+  watermarked: false,
+  providerKey: "fal",
+  creditsReserved: 0,
+  creditsSpent: 0,
+  providerCostMicros: 0,
+  customerPriceMicros: 0,
+  creditsPerUsd: 100,
+  markupPercent: 30,
+  pricingSnapshot: {},
+  inputValuesJson: { name: "x" },
+  idempotencyKey: undefined,
+  attemptSubmitting: 0,
+  attemptPolling: 0,
+  attemptFinalizing: 0,
+  createdAt: new Date(),
+  updatedAt: new Date(),
+  completedAt: null,
+  outputAssetId: null,
+  outputAsset: null,
+  failureReason: null,
+  template,
+  templateVersion: template.publishedVersion,
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  globalThis.fetch = vi.fn().mockResolvedValue({
+    ok: true,
+    status: 200,
+    headers: { get: () => "video/mp4" },
+    arrayBuffer: vi.fn().mockResolvedValue(new ArrayBuffer(0)),
+  } as any);
+
+  mockPrisma.template.findUnique.mockResolvedValue(template);
+  mockPrisma.generation.findMany.mockResolvedValue([]);
+  mockPrisma.generation.create.mockResolvedValue(createdGeneration);
+  mockPrisma.generation.update.mockResolvedValue(createdGeneration);
+  mockModels.getById.mockResolvedValue(model);
+  mockPricingSettings.getCurrent.mockResolvedValue(null);
+  mockMarkupOverrides.getForModel.mockResolvedValue(null);
+  mockAuditLogs.log.mockResolvedValue(undefined);
+});
+
+describe("GenerationsService watermark eligibility", () => {
+  it("does not watermark admin test generations", async () => {
+    mockSubscriptions.hasPaidSubscriptionInGoodStanding.mockResolvedValue(false);
+
+    const service = makeService();
+    await service.createGeneration({
+      userId: "user-1",
+      templateId: "template-1",
+      inputValues: { name: "x" },
+      role: "ADMIN",
+    });
+
+    expect(mockPrisma.generation.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ watermarked: false }),
+      }),
+    );
+  });
+
+  it("watermarks free users without a paid subscription", async () => {
+    mockSubscriptions.hasPaidSubscriptionInGoodStanding.mockResolvedValue(false);
+
+    const service = makeService();
+    await service.createGeneration({
+      userId: "user-1",
+      templateId: "template-1",
+      inputValues: { name: "x" },
+      role: "USER",
+    });
+
+    expect(mockPrisma.generation.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ watermarked: true }),
+      }),
+    );
+  });
+
+  it("does not watermark users with a paid subscription in good standing", async () => {
+    mockSubscriptions.hasPaidSubscriptionInGoodStanding.mockResolvedValue(true);
+
+    const service = makeService();
+    await service.createGeneration({
+      userId: "user-1",
+      templateId: "template-1",
+      inputValues: { name: "x" },
+      role: "USER",
+    });
+
+    expect(mockPrisma.generation.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ watermarked: false }),
+      }),
+    );
+  });
+});
+
+describe("GenerationsService response sanitization", () => {
+  it("strips internal output URL from inputValuesJson", () => {
+    const service = makeService();
+    const sanitized = (service as any).stripInternalInputValues({
+      name: "x",
+      _outputUrl: "http://clean.example.com/video.mp4",
+    });
+
+    expect(sanitized).toEqual({ name: "x" });
+  });
+
+  it("returns non-object input values unchanged", () => {
+    const service = makeService();
+    expect((service as any).stripInternalInputValues(null)).toBeNull();
+    expect((service as any).stripInternalInputValues("string")).toBe("string");
+  });
+});
+
+describe("GenerationsService uploadVideoToR2", () => {
+  beforeEach(() => {
+    const mockApplyWatermark = vi.mocked(applyWatermark);
+    mockApplyWatermark.mockResolvedValue({
+      data: new Uint8Array([104, 105]),
+      width: 720,
+      height: 1280,
+      layout: { overlayWidth: 130, overlayHeight: 31, overlayX: 36, overlayY: 90, filter: "filter" },
+    });
+    mockStorage.presign.mockResolvedValue({
+      key: "output/2026/11/abc-generation-1.mp4",
+      uploadUrl: "http://r2/upload",
+    });
+    mockStorage.complete.mockResolvedValue({ assetId: "asset-1" });
+  });
+
+  it("uploads watermarked video and only exposes asset", async () => {
+    const service = makeService();
+    const assetId = await (service as any).uploadVideoToR2(
+      "user-1",
+      "http://fal.example.com/video.mp4",
+      "generation-1",
+      true,
+    );
+
+    expect(vi.mocked(applyWatermark)).toHaveBeenCalledTimes(1);
+    expect(mockStorage.presign).toHaveBeenCalledWith(
+      expect.objectContaining({ contentType: "video/mp4", size: 2 }),
+      "user-1",
+    );
+    expect(mockStorage.complete).toHaveBeenCalledTimes(1);
+    expect(assetId).toBe("asset-1");
+  });
+
+  it("skips watermarking when not required", async () => {
+    const service = makeService();
+    await (service as any).uploadVideoToR2(
+      "user-1",
+      "http://fal.example.com/video.mp4",
+      "generation-1",
+      false,
+    );
+
+    expect(vi.mocked(applyWatermark)).not.toHaveBeenCalled();
+    expect(mockStorage.presign).toHaveBeenCalledWith(
+      expect.objectContaining({ size: 0 }),
+      "user-1",
+    );
+  });
+});

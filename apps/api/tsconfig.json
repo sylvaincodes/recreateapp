@@ -25,6 +25,9 @@
     "paths": {
       "@repo/shared": [
         "../../packages/shared/src/index.ts"
+      ],
+      "@repo/shared/video": [
+        "../../packages/shared/src/video/index.ts"
       ]
     }
   },

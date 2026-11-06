@@ -510,6 +510,7 @@ model Generation {
   modelId        String
   model          Model?   @relation(fields: [modelId], references: [id], onDelete: Cascade)
   status         GenerationStatus @default(QUEUED)
+  watermarked    Boolean  @default(false)
   providerKey    String
   providerRequestId String?   @unique
   creditsReserved Int    @default(0)

@@ -109,6 +109,27 @@ export class SubscriptionsService {
     return subscription;
   }
 
+  async hasPaidSubscriptionInGoodStanding(userId: string) {
+    const now = new Date();
+    const subscription = await this.prisma.userSubscription.findFirst({
+      where: {
+        userId,
+        plan: { priceCents: { gt: 0 } },
+        OR: [
+          {
+            status: "ACTIVE",
+            currentPeriodStart: { lte: now },
+            currentPeriodEnd: { gt: now },
+          },
+          { status: "PAST_DUE" },
+        ],
+      },
+      select: { id: true },
+    });
+
+    return subscription !== null;
+  }
+
   async updateSubscriptionStatus(
     providerCustomerId: string,
     providerSubscriptionId: string,

@@ -14,6 +14,8 @@ import {
   type ModelCapabilities,
   type PricingSnapshot,
 } from "@repo/shared";
+import { applyWatermark } from "@repo/shared/video";
+import { join } from "node:path";
 import { AuditLogsService } from "../audit-logs/audit-logs.service.js";
 import { CreditsService } from "../credits/credits.service.js";
 import { MarkupOverridesService } from "../markup-overrides/markup-overrides.service.js";
@@ -21,6 +23,7 @@ import { ModelsService } from "../models/models.service.js";
 import { PricingSettingsService } from "../pricing-settings/pricing-settings.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { StorageService } from "../storage/storage.service.js";
+import { SubscriptionsService } from "../subscriptions/subscriptions.service.js";
 import { toCursorPage } from "../common/pagination.js";
 
 const FAL_POLL_INTERVAL_MS = 3000;
@@ -39,6 +42,7 @@ export class GenerationsService {
     private readonly models: ModelsService,
     private readonly pricingSettings: PricingSettingsService,
     private readonly markupOverrides: MarkupOverridesService,
+    private readonly subscriptions: SubscriptionsService,
   ) {
     fal.config({ credentials: process.env.FAL_KEY });
     void this.recoverStuckGenerations();
@@ -60,11 +64,13 @@ export class GenerationsService {
     templateId,
     inputValues,
     idempotencyKey,
+    role,
   }: {
     userId: string;
     templateId: string;
     inputValues: Record<string, any>;
     idempotencyKey?: string;
+    role?: string;
   }) {
     // Idempotency: return existing generation if key was already used
     if (idempotencyKey) {
@@ -161,6 +167,9 @@ export class GenerationsService {
     const providerCostMicros = pricingSnapshot.providerCostMicros;
     const customerPriceMicros = pricingSnapshot.customerPriceMicros;
     const creditsCharged = pricingSnapshot.creditsCharged;
+    const watermarked =
+      role !== "ADMIN" &&
+      !(await this.subscriptions.hasPaidSubscriptionInGoodStanding(userId));
 
     // Reserve credits atomically (skip for zero-cost generations)
     if (creditsCharged > 0) {
@@ -180,6 +189,7 @@ export class GenerationsService {
         templateVersionId: version.id,
         modelId: version.modelId,
         status: GenerationStatus.QUEUED,
+        watermarked,
         providerKey: model.providerKey,
         creditsReserved: creditsCharged,
         creditsSpent: 0,
@@ -371,6 +381,7 @@ export class GenerationsService {
 
     return {
       ...generation,
+      inputValuesJson: this.stripInternalInputValues(generation.inputValuesJson),
       outputUrl,
       templateVersion: generation.templateVersion
         ? {
@@ -379,6 +390,16 @@ export class GenerationsService {
           }
         : null,
     };
+  }
+
+  private stripInternalInputValues(value: unknown) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return value;
+    }
+
+    const sanitized = { ...(value as Record<string, unknown>) };
+    delete sanitized._outputUrl;
+    return sanitized;
   }
 
 
@@ -639,6 +660,7 @@ export class GenerationsService {
           generation.userId,
           videoUrl,
           generation.id,
+          generation.watermarked,
         );
       } catch (error) {
         await this.failGeneration(
@@ -741,6 +763,7 @@ export class GenerationsService {
     userId: string,
     videoUrl: string,
     generationId: string,
+    watermarked: boolean,
   ): Promise<string> {
     // Download video from FAL URL
     const response = await fetch(videoUrl);
@@ -750,14 +773,27 @@ export class GenerationsService {
 
     const contentType = response.headers.get("content-type") ?? "video/mp4";
     const buffer = await response.arrayBuffer();
+    let uploadBytes: Uint8Array = new Uint8Array(buffer);
+    let uploadContentType = contentType;
+
+    if (watermarked) {
+      const watermarkPath =
+        process.env.WATERMARK_PATH ?? join(process.cwd(), "assets", "watermark.png");
+      const watermarkedVideo = await applyWatermark({
+        input: uploadBytes,
+        watermarkPath,
+      });
+      uploadBytes = watermarkedVideo.data;
+      uploadContentType = "video/mp4";
+    }
 
     // Presign upload to get a PUT URL
     const presigned = await this.storage.presign(
       {
         fileName: `generation-${generationId}.mp4`,
-        contentType: contentType as any,
+        contentType: uploadContentType as any,
         kind: "output",
-        size: buffer.byteLength,
+        size: uploadBytes.byteLength,
       },
       userId,
     );
@@ -765,8 +801,8 @@ export class GenerationsService {
     // Upload the video bytes to the presigned PUT URL
     const putResponse = await fetch(presigned.uploadUrl, {
       method: "PUT",
-      body: Buffer.from(buffer),
-      headers: { "Content-Type": contentType },
+      body: uploadBytes,
+      headers: { "Content-Type": uploadContentType },
     });
 
     if (!putResponse.ok) {

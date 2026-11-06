@@ -242,7 +242,9 @@ export class GenerationProcessorService {
         generation.userId,
         outputUrl,
         generationId,
+        generation.watermarked,
       );
+      const inputValuesJson = this.withoutOutputUrl(generation.inputValuesJson);
 
       await this.prisma.$transaction(async (tx) => {
         await tx.generation.update({
@@ -253,6 +255,7 @@ export class GenerationProcessorService {
             creditsSpent: generation.creditsReserved,
             completedAt: new Date(),
             attemptFinalizing: generation.attemptFinalizing + 1,
+            ...(inputValuesJson ? { inputValuesJson } : {}),
           },
         });
 
@@ -348,6 +351,16 @@ export class GenerationProcessorService {
     } else {
       this.logger.log(`Generation ${generationId} FAL status: ${status}`);
     }
+  }
+
+  private withoutOutputUrl(value: Prisma.JsonValue | null): Prisma.InputJsonValue | null {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return null;
+    }
+
+    const sanitized = { ...(value as Record<string, unknown>) };
+    delete sanitized._outputUrl;
+    return sanitized as Prisma.InputJsonValue;
   }
 
   private async failGeneration(generationId: string, reason: string) {
