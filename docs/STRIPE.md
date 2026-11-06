@@ -136,3 +136,9 @@ The controller should record the event once and ignore the duplicate.
 - [BILLING_AND_CREDITS.md](./BILLING_AND_CREDITS.md)
 - [ENVIRONMENT.md](./ENVIRONMENT.md)
 - [API_REFERENCE.md](./API_REFERENCE.md)
+
+## Testing
+
+1- stripe login
+
+2- stripe listen --forward-to localhost:4000/api/v1/webhooks/stripe --events "checkout.session.completed,checkout.session.async_payment_succeeded,invoice.paid,invoice.payment_succeeded,invoice.payment_failed,customer.subscription.created,customer.subscription.updated,customer.subscription.deleted,refund.created,refund.updated"
