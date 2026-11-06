@@ -15,7 +15,7 @@ import {
 } from "./credits.schemas.js";
 import { AuthGuard } from "../auth/auth.guard.js";
 import { EmailVerifiedGuard } from "../auth/email-verified.guard.js";
-import { Roles, RolesGuard } from "../auth/roles.guard.js";
+import { Permissions, PermissionsGuard } from "../auth/permissions.guard.js";
 import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
 
 @Controller("credits")
@@ -45,13 +45,13 @@ export class CreditsController {
 }
 
 @Controller("admin/credits")
-@UseGuards(AuthGuard, RolesGuard)
-@Roles("ADMIN")
+@UseGuards(AuthGuard, PermissionsGuard)
 export class AdminCreditsController {
   constructor(private readonly credits: CreditsService) {}
 
   @Post("adjust")
   @ApiOperation({ summary: "Adjust a user's credit balance (admin)" })
+  @Permissions("billing:manage")
   async adjust(
     @Request() req: { profile: { id: string } },
     @Body(new ZodValidationPipe(creditAdjustSchema)) dto: CreditAdjustInput,

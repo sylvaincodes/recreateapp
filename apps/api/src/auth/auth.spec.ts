@@ -1,19 +1,17 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { Role, Status } from "@prisma/client";
 import {
-  generateKeyPair,
-  exportJWK,
-  importJWK,
-  SignJWT,
-  jwtVerify,
   createLocalJWKSet,
-  type JWK,
+  exportJWK,
+  generateKeyPair,
+  jwtVerify,
+  SignJWT
 } from "jose";
-import { AuthService } from "../../src/auth/auth.service.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthGuard } from "../../src/auth/auth.guard.js";
+import { AuthService } from "../../src/auth/auth.service.js";
 import { RolesGuard } from "../../src/auth/roles.guard.js";
 import { TokenVerifier } from "../../src/auth/token-verifier.interface.js";
 import { PrismaService } from "../../src/prisma/prisma.service.js";
-import { Role, Status } from "@prisma/client";
 
 // ---- Test helpers ----
 
@@ -95,6 +93,9 @@ describe("AuthService", () => {
       id: "new-profile",
       authUserId: "auth-user-new",
       email: "new@example.com",
+      role: "USER",
+      status: "ACTIVE",
+      credits: 100,
     });
 
     const result = await service.verifyAndProfile(token);

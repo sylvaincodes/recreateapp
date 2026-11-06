@@ -15,8 +15,7 @@ import {
   type UpdateCategoryInput,
 } from "@repo/shared";
 import { AuthGuard } from "../auth/auth.guard.js";
-import { RolesGuard } from "../auth/roles.guard.js";
-import { Roles } from "../auth/roles.guard.js";
+import { Permissions, PermissionsGuard } from "../auth/permissions.guard.js";
 import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
 import {
   createCategorySchema,
@@ -24,22 +23,24 @@ import {
 } from "@repo/shared";
 
 @Controller("admin/categories")
-@UseGuards(AuthGuard, RolesGuard)
-@Roles("ADMIN")
+@UseGuards(AuthGuard, PermissionsGuard)
 export class CategoriesController {
   constructor(private readonly categoriesService: CategoriesService) {}
 
   @Get()
+  @Permissions("settings:manage")
   async getAll() {
     return this.categoriesService.getAll();
   }
 
   @Get(":id")
+  @Permissions("settings:manage")
   async getById(@Param("id", new ParseUUIDPipe()) id: string) {
     return this.categoriesService.getById(id);
   }
 
   @Post()
+  @Permissions("settings:manage")
   async create(
     @Body(new ZodValidationPipe(createCategorySchema)) dto: CreateCategoryInput,
   ) {
@@ -47,6 +48,7 @@ export class CategoriesController {
   }
 
   @Put(":id")
+  @Permissions("settings:manage")
   async update(
     @Param("id", new ParseUUIDPipe()) id: string,
     @Body(new ZodValidationPipe(updateCategorySchema)) dto: UpdateCategoryInput,
@@ -55,6 +57,7 @@ export class CategoriesController {
   }
 
   @Delete(":id")
+  @Permissions("settings:manage")
   async delete(@Param("id", new ParseUUIDPipe()) id: string) {
     await this.categoriesService.delete(id);
     return { message: "Category deleted" };

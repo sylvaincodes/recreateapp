@@ -8,7 +8,7 @@ import {
 } from "@nestjs/common";
 import { AuthGuard } from "../auth/auth.guard.js";
 import { EmailVerifiedGuard } from "../auth/email-verified.guard.js";
-import { Roles, RolesGuard } from "../auth/roles.guard.js";
+import { Permissions, PermissionsGuard } from "../auth/permissions.guard.js";
 import {
   completeUploadSchema,
   presignUploadSchema,
@@ -16,12 +16,12 @@ import {
 import { StorageService } from "./storage.service.js";
 
 @Controller("admin/uploads")
-@UseGuards(AuthGuard, EmailVerifiedGuard, RolesGuard)
-@Roles("ADMIN", "TEMPLATE_EDITOR")
+@UseGuards(AuthGuard, EmailVerifiedGuard, PermissionsGuard)
 export class StorageController {
   constructor(private readonly storage: StorageService) {}
 
   @Post("presign")
+  @Permissions("templates:create")
   presign(
     @Body() body: unknown,
     @Req() req: { profile: { authUserId: string } },
@@ -36,6 +36,7 @@ export class StorageController {
   }
 
   @Post("complete")
+  @Permissions("templates:create")
   complete(
     @Body() body: unknown,
     @Req() req: { profile: { authUserId: string } },

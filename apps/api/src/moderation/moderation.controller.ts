@@ -10,7 +10,7 @@ import {
 } from "@nestjs/common";
 import { ApiOperation } from "@nestjs/swagger";
 import { AuthGuard } from "../auth/auth.guard.js";
-import { Roles, RolesGuard } from "../auth/roles.guard.js";
+import { Permissions, PermissionsGuard } from "../auth/permissions.guard.js";
 import { ModerationService } from "./moderation.service.js";
 import { z } from "zod";
 import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
@@ -28,19 +28,20 @@ const suspendUserSchema = z.object({
 type SuspendUserInput = z.infer<typeof suspendUserSchema>;
 
 @Controller("admin/moderation")
-@UseGuards(AuthGuard, RolesGuard)
-@Roles("ADMIN", "MODERATOR")
+@UseGuards(AuthGuard, PermissionsGuard)
 export class ModerationController {
   constructor(private readonly moderation: ModerationService) {}
 
   @Get("reports")
   @ApiOperation({ summary: "List content pending moderation review" })
+  @Permissions("moderation:read")
   listReports() {
     return this.moderation.listPendingReports();
   }
 
   @Post("content/:id/hide")
   @ApiOperation({ summary: "Hide inappropriate content (moderator/admin)" })
+  @Permissions("moderation:action")
   async hideContent(
     @Param("id", new ParseUUIDPipe()) id: string,
     @Body(new ZodValidationPipe(hideContentSchema)) dto: HideContentInput,
@@ -51,6 +52,7 @@ export class ModerationController {
 
   @Post("users/:id/suspend")
   @ApiOperation({ summary: "Suspend a user account (moderator/admin)" })
+  @Permissions("moderation:suspend_users")
   async suspendUser(
     @Param("id", new ParseUUIDPipe()) id: string,
     @Body(new ZodValidationPipe(suspendUserSchema)) dto: SuspendUserInput,
@@ -61,6 +63,7 @@ export class ModerationController {
 
   @Post("users/:id/restore")
   @ApiOperation({ summary: "Restore a suspended user account (moderator/admin)" })
+  @Permissions("moderation:action")
   async restoreUser(
     @Param("id", new ParseUUIDPipe()) id: string,
     @Body(new ZodValidationPipe(suspendUserSchema)) dto: SuspendUserInput,

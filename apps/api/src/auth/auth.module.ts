@@ -5,6 +5,7 @@ import { RemoteTokenVerifier } from "./remote-token-verifier.js";
 import { AuthService } from "./auth.service.js";
 import { AuthGuard } from "./auth.guard.js";
 import { RolesGuard } from "./roles.guard.js";
+import { PermissionsGuard } from "./permissions.guard.js";
 
 @Module({
   imports: [PrismaModule],
@@ -17,7 +18,8 @@ import { RolesGuard } from "./roles.guard.js";
     AuthService,
     AuthGuard,
     RolesGuard,
+    PermissionsGuard
   ],
-  exports: [AuthService, AuthGuard, RolesGuard],
+  exports: [AuthService, AuthGuard, RolesGuard, PermissionsGuard],
 })
 export class AuthModule {}

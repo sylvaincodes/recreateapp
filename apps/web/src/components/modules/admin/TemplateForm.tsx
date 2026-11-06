@@ -753,39 +753,9 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
 
   return (
     <div className="space-y-8 pb-24">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2">
-            <Link
-              href="/admin/templates"
-              className="font-mono text-xs text-muted transition-colors hover:text-foreground"
-            >
-              ← Templates Catalog
-            </Link>
-            <span className="text-faint">/</span>
-            <span className="font-mono text-xs uppercase tracking-[0.2em] text-accent">
-              Creator Studio
-            </span>
-          </div>
-          <h1 className="mt-1 font-display text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
-            {isEdit ? "Edit AI Recreation Template" : "Create AI Recreation Template"}
-          </h1>
-          <p className="mt-2 text-sm text-muted">
-            Define the model, reference media, prompt structure, and client
-            customization inputs.
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <Link
-            href="/admin/templates"
-            className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-black shadow-sm transition-colors hover:bg-accent-dim"
-          >
-            <span>+</span>
-            <span>New Template</span>
-          </Link>
-        </div>
-      </div>
 
+      {error && <p className="text-xs text-red-400">{error}</p>}
+      
       <form
         onSubmit={handleSubmit(handleSubmitForm, handleInvalid)}
         noValidate
@@ -1617,7 +1587,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
             )}
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-              {error && <p className="text-xs text-red-400">{error}</p>}
+
               <Link
                 href="/admin/templates"
                 className="rounded-full border border-line-strong bg-base px-6 py-3 text-center text-sm font-semibold text-muted transition-colors hover:text-foreground"

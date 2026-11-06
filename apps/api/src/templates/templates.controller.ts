@@ -25,7 +25,7 @@ import {
   type UpdateTemplateInput,
 } from "@repo/shared";
 import { AuthGuard } from "../auth/auth.guard.js";
-import { Roles, RolesGuard } from "../auth/roles.guard.js";
+import { Permissions, PermissionsGuard } from "../auth/permissions.guard.js";
 import { parsePagination } from "../common/pagination.js";
 import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
 import { MarkupOverridesService } from "../markup-overrides/markup-overrides.service.js";
@@ -54,8 +54,7 @@ function parseTemplateStatus(value?: string): TemplateStatus | undefined {
 }
 
 @Controller("admin/templates")
-@UseGuards(AuthGuard, RolesGuard)
-@Roles("ADMIN", "TEMPLATE_EDITOR")
+@UseGuards(AuthGuard, PermissionsGuard)
 export class TemplatesController {
   constructor(
     private readonly templatesService: TemplatesService,
@@ -66,6 +65,7 @@ export class TemplatesController {
 
   @Get()
   @ApiOperation({ summary: "List all templates" })
+  @Permissions("templates:read")
   async getAll(
     @Query("status") status?: string,
     @Query("search") search?: string,
@@ -84,12 +84,14 @@ export class TemplatesController {
 
   @Get(":id")
   @ApiOperation({ summary: "Get template by ID" })
+  @Permissions("templates:read")
   async getTemplate(@Param("id", new ParseUUIDPipe()) id: string) {
     return this.templatesService.getTemplate(id);
   }
 
   @Post()
   @ApiOperation({ summary: "Create template" })
+  @Permissions("templates:create")
   async create(
     @Request() req: { profile: { id: string } },
     @Body(new ZodValidationPipe(createTemplateSchema)) dto: CreateTemplateInput,
@@ -99,6 +101,7 @@ export class TemplatesController {
 
   @Put(":id")
   @ApiOperation({ summary: "Update template (draft only)" })
+  @Permissions("templates:update")
   async update(
     @Param("id", new ParseUUIDPipe()) id: string,
     @Body(new ZodValidationPipe(updateTemplateSchema)) dto: UpdateTemplateInput,
@@ -108,7 +111,7 @@ export class TemplatesController {
 
   @Delete(":id")
   @ApiOperation({ summary: "Delete template (drafts only)" })
-  @Roles("ADMIN")
+  @Permissions("templates:delete")
   async delete(@Param("id", new ParseUUIDPipe()) id: string) {
     await this.templatesService.deleteTemplate(id);
     return { message: "Template deleted" };
@@ -116,6 +119,7 @@ export class TemplatesController {
 
   @Post(":id/publish")
   @ApiOperation({ summary: "Publish template" })
+  @Permissions("templates:publish")
   async publish(
     @Param("id", new ParseUUIDPipe()) id: string,
     @Body(new ZodValidationPipe(publishTemplateSchema)) dto: PublishTemplateInput,
@@ -125,6 +129,7 @@ export class TemplatesController {
 
   @Post(":id/unpublish")
   @ApiOperation({ summary: "Unpublish template" })
+  @Permissions("templates:publish")
   async unpublish(@Param("id", new ParseUUIDPipe()) id: string) {
     return this.templatesService.unpublishTemplate(id);
   }
@@ -133,6 +138,7 @@ export class TemplatesController {
   @ApiOperation({
     summary: "Create a new draft version cloned from the published version",
   })
+  @Permissions("templates:update")
   async createVersion(
     @Param("id", new ParseUUIDPipe()) id: string,
     @Request() req: { profile: { id: string } },
@@ -142,6 +148,7 @@ export class TemplatesController {
 
   @Post("pricing-preview")
   @ApiOperation({ summary: "Preview pricing for a template generation" })
+  @Permissions("templates:read")
   async pricingPreview(
     @Body(new ZodValidationPipe(pricingPreviewRequestSchema)) dto: PricingPreviewRequest,
   ) {

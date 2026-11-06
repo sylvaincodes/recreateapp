@@ -8,6 +8,7 @@ import { Menu, LogOut } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { authClient } from "@/lib/auth-client"
 import { api } from "@/lib/api"
+import { ProfileWithRole, fetchProfile, canAccessPage } from "@/lib/permissions"
 
 type Session = {
   user: { id: string; email: string; name?: string | null; role?: string } | null
@@ -19,10 +20,10 @@ const navLinks = [
 ]
 
 const adminNavItems = [
-  { href: "/admin", label: "Dashboard", icon: "📊" },
-  { href: "/admin/templates", label: "Templates", icon: "🎬" },
-  { href: "/admin/generations", label: "Generations", icon: "⚡" },
-  { href: "/admin/accounts", label: "Accounts", icon: "👥" },
+  { href: "/admin", label: "Dashboard", permission: "settings:manage" },
+  { href: "/admin/templates", label: "Templates", permission: "templates:read" },
+  { href: "/admin/generations", label: "Generations", permission: "generations:read_all" },
+  { href: "/admin/accounts", label: "Accounts", permission: "users:read" },
 ]
 
 export function Navbar({
@@ -33,6 +34,7 @@ export function Navbar({
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [isLoggedIn, setIsLoggedIn] = useState(false)
+  const [authProfile, setAuthProfile] = useState<ProfileWithRole | null>(null)
   const isAdmin = !!session
 
   useEffect(() => {
@@ -42,6 +44,11 @@ export function Navbar({
         const result = await authClient.getSession()
         if (!cancelled && result?.data?.user) {
           setIsLoggedIn(true)
+        }
+        const { fetchProfile } = await import("@/lib/permissions")
+        const p = await fetchProfile()
+        if (!cancelled && p) {
+          setAuthProfile(p)
         }
       } catch {
         // Treat session lookup failures as logged out.
@@ -58,6 +65,12 @@ export function Navbar({
     setOpen(false)
     router.push("/")
   }
+
+  const visibleAdminItems = adminNavItems.filter((item) => {
+    if (!item.permission) return true
+    if (!authProfile) return false
+    return canAccessPage(authProfile.role as string, item.href)
+  })
 
   return (
     <header className="sticky top-0 z-40 w-full border-b border-line bg-base/80 backdrop-blur supports-[backdrop-filter]:bg-base/60">
@@ -83,7 +96,7 @@ export function Navbar({
 
           {isAdmin ? (
             <div className="hidden md:flex items-center gap-6">
-              {adminNavItems.map((item) => (
+              {visibleAdminItems.map((item) => (
                 <Link
                   key={item.href}
                   href={item.href}
@@ -149,7 +162,7 @@ export function Navbar({
           <div
             className="md:hidden absolute top-full left-0 right-0 border-t border-line bg-base py-4 px-4 space-y-2"
           >
-            {(isAdmin ? adminNavItems : navLinks).map((item) => (
+            {(isAdmin ? visibleAdminItems : navLinks).map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
@@ -188,3 +201,9 @@ export function Navbar({
     </header>
   )
 }
+
+
+
+
+
+

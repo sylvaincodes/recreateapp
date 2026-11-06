@@ -1,37 +1,24 @@
 "use client"
 
-import { ApiError, api } from "@/lib/api"
-import { authClient } from "@/lib/auth-client"
-import {
-  ArrowLeft,
-  Boxes,
-  Film,
-  LayoutDashboard,
-  LogOut,
-  Menu,
-  Settings,
-  Users,
-  X,
-  Zap,
-} from "lucide-react"
+import { ArrowLeft, LogOut, Menu, X } from "lucide-react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { useEffect, useState } from "react"
-
-const adminNavItems = [
-  { href: "/admin", label: "Dashboard", icon: LayoutDashboard, exact: true },
-  { href: "/admin/templates", label: "Templates", icon: Film, exact: false },
-  { href: "/admin/models", label: "Models", icon: Boxes, exact: false },
-  { href: "/admin/generations", label: "Generations", icon: Zap, exact: false },
-  { href: "/admin/accounts", label: "Accounts", icon: Users, exact: false },
-  { href: "/admin/settings", label: "Settings", icon: Settings, exact: false },
-]
+import { authClient } from "@/lib/auth-client"
+import {
+  ADMIN_NAV_ITEMS,
+  fetchProfile,
+  clearProfileCache,
+  getNavItemsForRole,
+  type NavItem,
+} from "@/lib/permissions"
+import { AccessDenied } from "./AccessDenied"
 
 const SIGN_OUT_TIMEOUT_MS = 4_000
 
-type AuthStatus = "checking" | "authorized" | "error"
+type AuthStatus = "checking" | "authorized" | "denied" | "error"
 
-function isActive(pathname: string, href: string, exact: boolean) {
+function isActive(pathname: string, href: string, exact?: boolean) {
   if (exact) return pathname === href
   return pathname === href || pathname.startsWith(`${href}/`)
 }
@@ -42,39 +29,41 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false)
   const [status, setStatus] = useState<AuthStatus>("checking")
   const [retryKey, setRetryKey] = useState(0)
+  const [profile, setProfile] = useState<{ role: string } | null>(null)
+  const [navItems, setNavItems] = useState<NavItem[]>([])
 
   useEffect(() => {
     if (pathname === "/admin/login") return
 
     let cancelled = false
 
-    api.admin
-      .me()
-      .then((profile) => {
-        if (cancelled) return
-        if (profile.role === "ADMIN" || profile.role === "TEMPLATE_EDITOR" || profile.role === "SUPPORT" || profile.role === "MODERATOR") {
-          setStatus("authorized")
-          return
-        }
-        router.replace("/")
-      })
-      .catch((error) => {
-        if (cancelled) return
-        if (error instanceof ApiError && error.status === 401) {
-          router.replace("/admin/login")
-          return
-        }
-        if (error instanceof ApiError && error.status === 403) {
-          router.replace("/")
-          return
-        }
+    void (async () => {
+      const p = await fetchProfile()
+      if (cancelled) return
+      setProfile(p)
+      if (!p) {
         setStatus("error")
-      })
+        return
+      }
+      setNavItems(getNavItemsForRole(p.role as string))
+      setStatus("authorized")
+    })()
 
     return () => {
       cancelled = true
     }
-  }, [pathname, retryKey, router])
+  }, [pathname, retryKey])
+
+  // Compute access during render - no setState in effect
+  let computedStatus = status
+  if (status === "authorized" && profile && navItems.length > 0) {
+    const hasAccess = navItems.some(
+      (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
+    )
+    if (!hasAccess) {
+      computedStatus = "denied"
+    }
+  }
 
   if (pathname === "/admin/login") {
     return <>{children}</>
@@ -89,12 +78,12 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     } catch {
       // Always clear local state and leave the admin area below.
     } finally {
-      api.signOut()
+      clearProfileCache()
       router.replace("/admin/login")
     }
   }
 
-  if (status === "checking") {
+  if (computedStatus === "checking") {
     return (
       <div className="flex min-h-screen items-center justify-center bg-base">
         <p className="font-display text-sm text-muted">Checking access…</p>
@@ -102,7 +91,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     )
   }
 
-  if (status === "error") {
+  if (computedStatus === "error") {
     return (
       <div className="flex min-h-screen items-center justify-center bg-base px-6">
         <div className="w-full max-w-sm rounded-2xl border border-line bg-surface p-6 text-center">
@@ -134,9 +123,19 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
     )
   }
 
+  if (computedStatus === "denied") {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-base px-6">
+        <div className="w-full max-w-sm rounded-2xl border border-line bg-surface p-6 text-center">
+          <AccessDenied />
+        </div>
+      </div>
+    )
+  }
+
   const nav = (
     <nav className="flex flex-col gap-1">
-      {adminNavItems.map((item) => {
+      {navItems.map((item) => {
         const Icon = item.icon
         const active = isActive(pathname, item.href, item.exact)
         return (

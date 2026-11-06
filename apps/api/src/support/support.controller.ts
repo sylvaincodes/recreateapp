@@ -11,7 +11,7 @@ import {
 } from "@nestjs/common";
 import { ApiOperation } from "@nestjs/swagger";
 import { AuthGuard } from "../auth/auth.guard.js";
-import { Roles, RolesGuard } from "../auth/roles.guard.js";
+import { Permissions, PermissionsGuard } from "../auth/permissions.guard.js";
 import { SupportService } from "./support.service.js";
 import { z } from "zod";
 import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
@@ -25,13 +25,13 @@ const grantCreditsSchema = z.object({
 type GrantCreditsInput = z.infer<typeof grantCreditsSchema>;
 
 @Controller("admin/support")
-@UseGuards(AuthGuard, RolesGuard)
-@Roles("ADMIN", "SUPPORT")
+@UseGuards(AuthGuard, PermissionsGuard)
 export class SupportController {
   constructor(private readonly support: SupportService) {}
 
   @Get("users/:id")
   @ApiOperation({ summary: "View a user's profile (support/admin)" })
+  @Permissions("users:read")
   async getUserProfile(
     @Param("id", new ParseUUIDPipe()) id: string,
   ) {
@@ -40,6 +40,7 @@ export class SupportController {
 
   @Get("users/:id/generations")
   @ApiOperation({ summary: "View a user's generation history (support/admin)" })
+  @Permissions("generations:read_all")
   async getUserGenerations(
     @Param("id", new ParseUUIDPipe()) id: string,
     @Query("limit") limit?: string,
@@ -49,6 +50,7 @@ export class SupportController {
 
   @Post("credits/grant")
   @ApiOperation({ summary: "Grant limited support credits to a user" })
+  @Permissions("support:credits_grant")
   async grantCredits(
     @Body(new ZodValidationPipe(grantCreditsSchema)) dto: GrantCreditsInput,
     @Request() req: { profile: { id: string } },

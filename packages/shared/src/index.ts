@@ -311,6 +311,90 @@ export const Status = {
 export type Status = typeof Status[keyof typeof Status];
 
 // ============================================================================
+// Permission-based RBAC (single source of truth for both NestJS and Next.js)
+// ============================================================================
+
+export type Permission =
+  | "users:read"
+  | "users:manage_roles"
+  | "users:suspend"
+  | "templates:read"
+  | "templates:create"
+  | "templates:update"
+  | "templates:publish"
+  | "templates:delete"
+  | "moderation:read"
+  | "moderation:action"
+  | "moderation:suspend_users"
+  | "generations:read"
+  | "generations:read_all"
+  | "support:access"
+  | "support:credits_grant"
+  | "settings:manage"
+  | "billing:manage"
+  | "audit_logs:read";
+
+export const ALL_PERMISSIONS: Permission[] = [
+  "users:read",
+  "users:manage_roles",
+  "users:suspend",
+  "templates:read",
+  "templates:create",
+  "templates:update",
+  "templates:publish",
+  "templates:delete",
+  "moderation:read",
+  "moderation:action",
+  "moderation:suspend_users",
+  "generations:read",
+  "generations:read_all",
+  "support:access",
+  "support:credits_grant",
+  "settings:manage",
+  "billing:manage",
+  "audit_logs:read",
+];
+
+export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
+  ADMIN: [...ALL_PERMISSIONS],
+  TEMPLATE_EDITOR: [
+    "templates:read",
+    "templates:create",
+    "templates:update",
+    "templates:publish",
+  ],
+  MODERATOR: [
+    "templates:read",
+    "moderation:read",
+    "moderation:action",
+    "moderation:suspend_users",
+    "generations:read_all",
+  ],
+  SUPPORT: [
+    "users:read",
+    "generations:read_all",
+    "support:access",
+    "support:credits_grant",
+  ],
+  USER: [],
+};
+
+export function hasPermission(role: Role, permission: Permission): boolean {
+  return ROLE_PERMISSIONS[role]?.includes(permission) ?? false;
+}
+
+export function hasAnyPermission(role: Role, permissions: Permission[]): boolean {
+  const rolePermissions = new Set(ROLE_PERMISSIONS[role] ?? []);
+  return permissions.some((p) => rolePermissions.has(p));
+}
+
+export function hasAllPermissions(role: Role, permissions: Permission[]): boolean {
+  const rolePermissions = new Set(ROLE_PERMISSIONS[role] ?? []);
+  return permissions.every((p) => rolePermissions.has(p));
+}
+
+
+// ============================================================================
 // Model registry / template presentation types (shared between web and API)
 // ============================================================================
 
@@ -922,3 +1006,4 @@ export type CreateCheckoutSessionInput = {
   planId?: string;
   creditPackId?: string;
 };
+

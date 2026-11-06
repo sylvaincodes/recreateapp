@@ -18,7 +18,7 @@ import {
 } from "./generations.schemas.js";
 import { AuthGuard } from "../auth/auth.guard.js";
 import { EmailVerifiedGuard } from "../auth/email-verified.guard.js";
-import { Roles, RolesGuard } from "../auth/roles.guard.js";
+import { Permissions, PermissionsGuard } from "../auth/permissions.guard.js";
 import { parsePagination } from "../common/pagination.js";
 import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
 
@@ -81,13 +81,13 @@ export class GenerationsController {
 }
 
 @Controller("admin/generations")
-@UseGuards(AuthGuard, RolesGuard)
-@Roles("ADMIN")
+@UseGuards(AuthGuard, PermissionsGuard)
 export class AdminGenerationsController {
   constructor(private readonly generations: GenerationsService) {}
 
   @Get()
   @ApiOperation({ summary: "List all generations (admin)" })
+  @Permissions("generations:read_all")
   async listAll(
     @Query("status") status?: string,
     @Query("limit") limit?: string,
