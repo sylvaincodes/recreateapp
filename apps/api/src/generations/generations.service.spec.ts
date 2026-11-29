@@ -9,11 +9,20 @@ import { PricingSettingsService } from "../pricing-settings/pricing-settings.ser
 import { MarkupOverridesService } from "../markup-overrides/markup-overrides.service.js";
 import { SubscriptionsService } from "../subscriptions/subscriptions.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
-import { applyWatermark } from "@repo/shared/video";
+import {
+  applyWatermark,
+  createVideoProviderRegistry,
+  MockVideoAdapter,
+  type VideoProviderRegistry,
+} from "@repo/shared/video";
 
-vi.mock("@repo/shared/video", () => ({
-  applyWatermark: vi.fn(),
-}));
+vi.mock("@repo/shared/video", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@repo/shared/video")>();
+  return {
+    ...actual,
+    applyWatermark: vi.fn(),
+  };
+});
 
 const mockPrisma = {
   template: { findUnique: vi.fn() },
@@ -29,7 +38,11 @@ const mockPricingSettings = { getCurrent: vi.fn() } as unknown as PricingSetting
 const mockMarkupOverrides = { getForModel: vi.fn() } as unknown as MarkupOverridesService;
 const mockSubscriptions = { hasPaidSubscriptionInGoodStanding: vi.fn() } as unknown as SubscriptionsService;
 
-function makeService() {
+function makeService(
+  providers: VideoProviderRegistry = createVideoProviderRegistry([
+    new MockVideoAdapter({ providerKey: "FAL" }),
+  ]),
+) {
   return new GenerationsService(
     mockPrisma,
     mockCredits,
@@ -39,6 +52,7 @@ function makeService() {
     mockPricingSettings,
     mockMarkupOverrides,
     mockSubscriptions,
+    providers,
   );
 }
 
@@ -62,7 +76,7 @@ const template = {
 const model = {
   id: "model-1",
   modelId: "fal-model",
-  providerKey: "fal",
+  providerKey: "FAL",
   displayName: "Model",
   isActive: true,
   capabilities: {},
@@ -76,7 +90,7 @@ const createdGeneration = {
   modelId: "model-1",
   status: GenerationStatus.QUEUED,
   watermarked: false,
-  providerKey: "fal",
+  providerKey: "FAL",
   creditsReserved: 0,
   creditsSpent: 0,
   providerCostMicros: 0,
@@ -97,6 +111,7 @@ const createdGeneration = {
   failureReason: null,
   template,
   templateVersion: template.publishedVersion,
+  model,
 };
 
 beforeEach(() => {
@@ -239,6 +254,75 @@ describe("GenerationsService uploadVideoToR2", () => {
     expect(mockStorage.presign).toHaveBeenCalledWith(
       expect.objectContaining({ size: 0 }),
       "user-1",
+    );
+  });
+});
+
+describe("GenerationsService provider selection", () => {
+  function queuedGeneration(overrides: Record<string, unknown> = {}) {
+    return {
+      ...createdGeneration,
+      status: GenerationStatus.QUEUED,
+      creditsReserved: 50,
+      ...overrides,
+    };
+  }
+
+  it("fails and refunds an unregistered provider without falling back", async () => {
+    mockPrisma.generation.findUnique.mockResolvedValue(
+      queuedGeneration({ providerKey: "KIE" }),
+    );
+    const registry = createVideoProviderRegistry([
+      new MockVideoAdapter({ providerKey: "FAL" }),
+    ]);
+    const service = makeService(registry);
+
+    await (service as any).processGeneration("generation-1");
+
+    expect(mockPrisma.generation.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: GenerationStatus.FAILED,
+          failureReason: "PROVIDER_NOT_REGISTERED",
+        }),
+      }),
+    );
+    expect(mockCredits.refundCredits).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: 50 }),
+    );
+  });
+
+  it("fails and refunds an ambiguous submission through generation recovery", async () => {
+    mockPrisma.generation.findUnique.mockResolvedValue(queuedGeneration());
+    const registry = createVideoProviderRegistry([
+      new MockVideoAdapter({
+        providerKey: "FAL",
+        ambiguousSubmit: true,
+        ambiguousErrorCode: "PROVIDER_TIMEOUT",
+      }),
+    ]);
+    const service = makeService(registry);
+
+    await (service as any).processGeneration("generation-1");
+
+    expect(mockPrisma.generation.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: GenerationStatus.FAILED,
+          failureReason: "PROVIDER_TIMEOUT",
+        }),
+      }),
+    );
+    expect(mockCredits.refundCredits).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: 50 }),
+    );
+    expect(mockAuditLogs.log).toHaveBeenCalledWith(
+      "user-1",
+      "generation.fail",
+      "Generation",
+      "generation-1",
+      undefined,
+      { code: "PROVIDER_TIMEOUT" },
     );
   });
 });

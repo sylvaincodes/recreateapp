@@ -59,7 +59,7 @@ export class FalVideoAdapter implements VideoProvider {
               : null;
 
       if (!requestId) {
-        return { requestId: null, ambiguous: true };
+        return { requestId: null, ambiguous: true, errorCode: "PROVIDER_JOB_FAILED" };
       }
       return { requestId, ambiguous: false };
     } catch (error) {

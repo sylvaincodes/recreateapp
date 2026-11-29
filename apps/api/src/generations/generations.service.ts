@@ -1,7 +1,7 @@
-import { fal } from "@fal-ai/client";
 import {
   BadRequestException,
   ForbiddenException,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -14,8 +14,16 @@ import {
   type ModelCapabilities,
   type PricingSnapshot,
 } from "@repo/shared";
-import { applyWatermark } from "@repo/shared/video";
+import {
+  applyWatermark,
+  isVideoProviderError,
+  type GenerationFailureCode,
+  type ProviderKey,
+  type VideoProviderRegistry,
+  type VideoTemplateVersion,
+} from "@repo/shared/video";
 import { join } from "node:path";
+import { VIDEO_PROVIDER_REGISTRY } from "../video-providers/video-providers.module.js";
 import { AuditLogsService } from "../audit-logs/audit-logs.service.js";
 import { CreditsService } from "../credits/credits.service.js";
 import { MarkupOverridesService } from "../markup-overrides/markup-overrides.service.js";
@@ -26,8 +34,8 @@ import { StorageService } from "../storage/storage.service.js";
 import { SubscriptionsService } from "../subscriptions/subscriptions.service.js";
 import { toCursorPage } from "../common/pagination.js";
 
-const FAL_POLL_INTERVAL_MS = 3000;
-const FAL_MAX_POLL_ATTEMPTS = 200; // ~6 minutes
+const VIDEO_POLL_INTERVAL_MS = 3000;
+const VIDEO_MAX_POLL_ATTEMPTS = 200; // ~6 minutes
 
 @Injectable()
 export class GenerationsService {
@@ -43,20 +51,10 @@ export class GenerationsService {
     private readonly pricingSettings: PricingSettingsService,
     private readonly markupOverrides: MarkupOverridesService,
     private readonly subscriptions: SubscriptionsService,
+    @Inject(VIDEO_PROVIDER_REGISTRY)
+    private readonly providers: VideoProviderRegistry,
   ) {
-    fal.config({ credentials: process.env.FAL_KEY });
     void this.recoverStuckGenerations();
-  }
-
-
-    private ensureFalConfigured(): boolean {
-    const key = process.env.FAL_KEY;
-    if (!key) {
-      this.logger.error("FAL_KEY is not set in this process");
-      return false;
-    }
-    fal.config({ credentials: key });
-    return true;
   }
 
   async createGeneration({
@@ -405,16 +403,6 @@ export class GenerationsService {
 
 
   private async processGeneration(generationId: string) {
-    this.logger.warn("Entering th processing geneartion")
-          if (!this.ensureFalConfigured()) {
-            this.logger.error("Entering th processing geneartion FAL KEY ISSUE")
-        await this.failGeneration(
-          generationId,
-          "FAL_KEY is not configured on the server",
-        );
-        return;
-      }
-
     if (this.processing.has(generationId)) {
       return;
     }
@@ -423,7 +411,7 @@ export class GenerationsService {
     try {
       const generation = await this.prisma.generation.findUnique({
         where: { id: generationId },
-                include: {
+        include: {
           templateVersion: {
             include: { inputs: { orderBy: { sortOrder: "asc" } } },
           },
@@ -447,21 +435,31 @@ export class GenerationsService {
         return;
       }
 
+      let provider;
+      try {
+        provider = this.providers.resolve(generation.providerKey);
+      } catch (error) {
+        await this.failGeneration(generationId, this.failureCodeFor(error));
+        return;
+      }
+
       // Use the version the user was charged for, not whatever is published now
       const version =
         generation.templateVersion ?? generation.template?.publishedVersion;
       if (!version) {
-        await this.failGeneration(generationId, "No template version found");
+        await this.failGeneration(generationId, "GENERATION_FAILED");
         return;
       }
 
       const model = generation.model;
       const capabilities = model?.capabilities as ModelCapabilities | null | undefined;
       if (!model || !capabilities) {
-        await this.failGeneration(generationId, "Model or model capabilities not configured");
+        await this.failGeneration(generationId, "GENERATION_FAILED");
         return;
       }
-      const endpointId = model.modelId as any;
+
+      const providerKey = generation.providerKey as ProviderKey;
+      const endpointId = model.modelId;
 
       await this.prisma.generation.update({
         where: { id: generationId },
@@ -475,7 +473,6 @@ export class GenerationsService {
         slot: input.slot,
       }));
 
-      // Narrow the Prisma JSON once and use it everywhere
       const rawValues = generation.inputValuesJson;
       const values: Record<string, unknown> =
         rawValues && typeof rawValues === "object" && !Array.isArray(rawValues)
@@ -493,167 +490,79 @@ export class GenerationsService {
       });
 
       if (compiled.issues.some((i) => i.code === "missing_value")) {
-        await this.failGeneration(
-          generationId,
-          `Missing input values: ${compiled.issues.map((i) => i.message).join(", ")}`,
-        );
+        await this.failGeneration(generationId, "GENERATION_FAILED");
         return;
       }
 
-      // ---- Build FAL input ----
-      const falInput: Record<string, any> = {};
-
-      if (capabilities.promptField) {
-        falInput[capabilities.promptField] = compiled.prompt;
-      }
-      if (capabilities.negativePromptField && version.negativePrompt) {
-        falInput[capabilities.negativePromptField] = version.negativePrompt;
-      }
-      if (capabilities.aspectRatioField && version.aspectRatio) {
-        falInput[capabilities.aspectRatioField] = version.aspectRatio;
-      }
-      if (capabilities.durationField) {
-        falInput[capabilities.durationField] =
-          capabilities.durationValueType === "string"
-            ? `${version.durationSec}`
-            : version.durationSec;
-      }
-      if (capabilities.resolutionField && version.resolution) {
-        falInput[capabilities.resolutionField] = version.resolution;
-      }
-
-      // Reference images (the user's photos)
-      const referenceInputs = inputs.filter(
-        (input) =>
-          input.mapsTo === TemplateMapsTo.REFERENCE_IMAGE || input.type === "IMAGE",
-      );
-
-      if (referenceInputs.length > 0 && capabilities.referenceImagesField) {
-        const imageUrls: string[] = [];
-        for (const input of referenceInputs) {
-          const value = values[input.key];
-          if (typeof value === "string" && value.length > 0) {
-            imageUrls.push(value);
-          } else if (Array.isArray(value)) {
-            for (const item of value) {
-              if (typeof item === "string" && item.length > 0) imageUrls.push(item);
-            }
-          }
-        }
-        falInput[capabilities.referenceImagesField] =
-          capabilities.referenceImagesIsArray ? imageUrls : imageUrls[0] ?? null;
-      }
-
-      // Source video: a user-supplied one if the template defines it,
-      // otherwise the template's own reference video
+      let referenceVideoUrls: string[] = [];
       if (capabilities.sourceVideoField) {
-        const videos: string[] = [];
-
-        const sourceInput = inputs.find(
-          (input) =>
-            input.mapsTo === TemplateMapsTo.START_FRAME ||
-            input.mapsTo === TemplateMapsTo.END_FRAME,
+        const referenceUrl = await this.resolveReferenceVideoUrl(
+          version as VideoTemplateVersion,
         );
-        if (sourceInput) {
-          const value = values[sourceInput.key];
-          if (typeof value === "string" && value.length > 0) {
-            videos.push(value);
-          } else if (Array.isArray(value)) {
-            for (const item of value) {
-              if (typeof item === "string" && item.length > 0) videos.push(item);
-            }
-          }
-        }
-
-        this.logger.log(
-  `version keys: ${Object.keys(version).join(", ")} | template keys: ${Object.keys(generation.template ?? {}).join(", ")}`,
-);
-
-                        if (videos.length === 0) {
-          const referenceUrl = await this.resolveReferenceVideoUrl(version);
-          if (referenceUrl) videos.push(referenceUrl);
-        }
-
-        if (videos.length === 0) {
-          await this.failGeneration(generationId, "Template has no source video configured");
-          return;
-        }
-
-        falInput[capabilities.sourceVideoField] =
-          capabilities.sourceVideoIsArray ? videos : videos[0];
+        if (referenceUrl) referenceVideoUrls.push(referenceUrl);
       }
 
-      if (capabilities.extraParams) {
-        Object.assign(falInput, capabilities.extraParams);
-      }
-
-      // ---- Submit to FAL ----
-      let requestId: string;
+      let submitResult;
       try {
-        const submission = await fal.queue.submit(endpointId, { input: falInput });
-        requestId = submission.request_id;
-        if (!requestId) {
-          throw new Error("FAL submission did not return a request ID");
-        }
+        submitResult = await provider.submit({
+          providerKey,
+          endpointId,
+          capabilities,
+          templateVersion: version as VideoTemplateVersion,
+          inputValues: values,
+          compiledPrompt: compiled.prompt,
+          referenceVideoUrls,
+        });
       } catch (error) {
+        await this.failGeneration(generationId, this.failureCodeFor(error));
+        return;
+      }
+
+      if (submitResult.ambiguous || !submitResult.requestId) {
         await this.failGeneration(
           generationId,
-          `FAL submission failed: ${this.describeFalError(error)}`,
+          submitResult.errorCode ?? "PROVIDER_JOB_FAILED",
         );
         return;
       }
 
+      const requestId = submitResult.requestId;
       await this.prisma.generation.update({
         where: { id: generationId },
         data: { providerRequestId: requestId },
       });
 
-      // ---- Poll, then fetch the actual output ----
-      let result: any = null;
-      for (let attempt = 0; attempt < FAL_MAX_POLL_ATTEMPTS; attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, FAL_POLL_INTERVAL_MS));
+      let videoUrl: string | null = null;
+      for (let attempt = 0; attempt < VIDEO_MAX_POLL_ATTEMPTS; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, VIDEO_POLL_INTERVAL_MS));
 
-        let state: string | undefined;
+        let pollResult;
         try {
-          const status = await fal.queue.status(endpointId, { requestId });
-          state = (status as any).status;
+          pollResult = await provider.poll({ providerKey, endpointId, requestId });
         } catch (error) {
           this.logger.warn(
-            `FAL status poll failed for ${requestId}: ${this.describeFalError(error)}`,
+            `Provider status poll failed with code ${this.failureCodeFor(error)}`,
           );
           continue;
         }
 
-        if (state === "COMPLETED") {
+        if (pollResult.status === "COMPLETED") {
           try {
-            const res = await fal.queue.result(endpointId, { requestId });
-            result = res.data;
+            const result = await provider.getResult({ providerKey, endpointId, requestId });
+            videoUrl = result.videoUrl;
           } catch (error) {
-            // A failed job surfaces here, not as a FAILED status
-            await this.failGeneration(
-              generationId,
-              `FAL job failed: ${this.describeFalError(error)}`,
-            );
+            await this.failGeneration(generationId, this.failureCodeFor(error));
             return;
           }
           break;
         }
       }
 
-      if (!result) {
-        await this.failGeneration(generationId, "FAL job timed out");
-        return;
-      }
-
-      // (keep everything from "// Extract video URL from FAL result" onward)
-      // Extract video URL from FAL result
-      const videoUrl = this.extractVideoUrl(result);
       if (!videoUrl) {
-        await this.failGeneration(generationId, "No video URL in FAL result");
+        await this.failGeneration(generationId, "PROVIDER_TIMEOUT");
         return;
       }
 
-      // Upload to R2
       let outputAssetId: string | null = null;
       try {
         outputAssetId = await this.uploadVideoToR2(
@@ -662,15 +571,11 @@ export class GenerationsService {
           generation.id,
           generation.watermarked,
         );
-      } catch (error) {
-        await this.failGeneration(
-          generationId,
-          `R2 upload failed: ${(error as Error).message}`,
-        );
+      } catch {
+        await this.failGeneration(generationId, "GENERATION_FAILED");
         return;
       }
 
-      // Mark as completed
       await this.prisma.generation.update({
         where: { id: generationId },
         data: {
@@ -682,7 +587,6 @@ export class GenerationsService {
         include: { outputAsset: true },
       });
 
-      // Audit log
       await this.auditLogs.log(
         generation.userId,
         "generation.complete",
@@ -694,16 +598,20 @@ export class GenerationsService {
 
       this.logger.log(`Generation ${generationId} completed successfully`);
     } catch (error) {
-      await this.failGeneration(
-        generationId,
-        `Processing error: ${(error as Error).message}`,
-      );
+      await this.failGeneration(generationId, this.failureCodeFor(error));
     } finally {
       this.processing.delete(generationId);
     }
   }
 
-  private async failGeneration(generationId: string, reason: string) {
+  private failureCodeFor(error: unknown): GenerationFailureCode {
+    return isVideoProviderError(error) ? error.code : "GENERATION_FAILED";
+  }
+
+  private async failGeneration(
+    generationId: string,
+    code: GenerationFailureCode,
+  ) {
     const generation = await this.prisma.generation.findUnique({
       where: { id: generationId },
     });
@@ -718,7 +626,7 @@ export class GenerationsService {
       where: { id: generationId },
       data: {
         status: GenerationStatus.FAILED,
-        failureReason: reason,
+        failureReason: code,
         completedAt: new Date(),
       },
     });
@@ -728,7 +636,7 @@ export class GenerationsService {
       await this.credits.refundCredits({
         userId: generation.userId,
         amount: generation.creditsReserved,
-        reason: `Generation failed: ${reason}`,
+        reason: `Generation failed: ${code}`,
         referenceType: "Generation",
         referenceId: generationId,
       });
@@ -740,23 +648,10 @@ export class GenerationsService {
       "Generation",
       generationId,
       undefined,
-      { reason },
+      { code },
     );
 
-    this.logger.warn(`Generation ${generationId} failed: ${reason}`);
-  }
-
-  private extractVideoUrl(result: any): string | null {
-    if (!result || typeof result !== "object") return null;
-
-    // Common FAL result shapes
-    if (typeof result.video_url === "string") return result.video_url;
-    if (typeof result.video === "string") return result.video;
-    if (typeof result.url === "string") return result.url;
-    if (Array.isArray(result.video)) return result.video[0] ?? null;
-    if (result.video && typeof result.video.url === "string") return result.video.url;
-
-    return null;
+    this.logger.warn(`Generation ${generationId} failed: ${code}`);
   }
 
   private async uploadVideoToR2(
@@ -831,25 +726,14 @@ export class GenerationsService {
       for (const gen of stuck) {
         this.logger.log(`Recovering stuck generation ${gen.id} (status: ${gen.status})`);
         if (gen.status === GenerationStatus.PROCESSING) {
-          // Refund and mark as failed since we don't know if FAL is still processing
-          await this.failGeneration(gen.id, "Worker restarted during processing");
+          // Refund and mark as failed since we don't know if the provider is still processing
+          await this.failGeneration(gen.id, "GENERATION_FAILED");
         } else {
           void this.processGeneration(gen.id).catch(() => {});
         }
       }
     } catch (error) {
       this.logger.error(`Stuck generation recovery failed: ${(error as Error).message}`);
-    }
-  }
-
-    private describeFalError(error: unknown): string {
-    const message = (error as Error)?.message ?? "Unknown error";
-    const body = (error as any)?.body;
-    if (!body) return message;
-    try {
-      return `${message} ${JSON.stringify(body).slice(0, 500)}`;
-    } catch {
-      return message;
     }
   }
 

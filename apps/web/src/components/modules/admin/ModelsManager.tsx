@@ -14,6 +14,7 @@ import type {
   UpdatePriceInput,
 } from "@repo/shared"
 import { ApiError, api } from "@/lib/api"
+import { normalizeProviderKey } from "./provider-key"
 import { useId, useRef } from "react"
 import { createPortal } from "react-dom"
 
@@ -445,7 +446,7 @@ export function ModelsManager() {
       }
 
       const payload: CreateProviderModelInput = {
-        providerKey: form.providerKey.trim() || "FAL",
+        providerKey: normalizeProviderKey(form.providerKey || "FAL"),
         displayName: form.displayName.trim(),
         modelId: form.modelId.trim(),
         capabilities,

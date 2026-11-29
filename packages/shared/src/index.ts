@@ -7,6 +7,13 @@ import { providerKeySchema, type ProviderKey } from './video/providers/provider-
 export * from './placeholders.js';
 export * from './pricing.js';
 export * from './slug.js';
+export {
+  providerKeySchema,
+  parseProviderKey,
+  isProviderKey,
+  PROVIDER_KEYS,
+  type ProviderKey,
+} from './video/providers/provider-key.js';
 
 // ============================================================================
 // Template Input (shared between web and API)
