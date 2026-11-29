@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
+import { Logger } from "@nestjs/common";
 import { GenerationProcessorService } from "./generation-processor.service.js";
 import { GenerationStatus } from "@prisma/client";
 
@@ -59,6 +60,9 @@ beforeEach(() => {
   mockProviderSpend.assertEnabled.mockResolvedValue(true);
   mockProviderSpend.settle.mockResolvedValue(undefined);
   mockProviderSpend.release.mockResolvedValue(undefined);
+  mockCredits.refundCredits = vi
+    .fn()
+    .mockResolvedValue({ balance: 20, refunded: 10 });
 });
 
 describe("GenerationProcessorService.processFinalize", () => {
@@ -199,10 +203,9 @@ describe("GenerationProcessorService provider settings", () => {
         }),
       }),
     );
-    expect(mockTx.creditTransaction.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ type: "REFUND", amount: 10 }),
-      }),
+    expect(mockCredits.refundCredits).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: 10, generationId: "gen-1" }),
+      expect.anything(),
     );
     expect(mockProviderSpend.release).toHaveBeenCalledWith(
       "gen-1",
@@ -263,5 +266,143 @@ describe("GenerationProcessorService provider settings", () => {
       7_777,
       expect.anything(),
     );
+  });
+});
+
+describe("GenerationProcessorService failure logging", () => {
+  function submitGeneration(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "gen-1",
+      userId: "user-1",
+      status: GenerationStatus.QUEUED,
+      attemptSubmitting: 0,
+      providerKey: "KIE",
+      providerRequestId: null,
+      creditsReserved: 10,
+      providerCostMicros: 0,
+      watermarked: false,
+      inputValuesJson: {},
+      templateVersion: { promptTemplate: "hello", inputs: [] },
+      model: { modelId: "endpoint-1", capabilities: {} },
+      ...overrides,
+    };
+  }
+
+  it("includes sanitized diagnostics in the final submit failure log", async () => {
+    const warn = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    mockPrisma.generation.findUnique.mockResolvedValue(submitGeneration());
+    mockProviders.submit = vi.fn().mockResolvedValue({
+      requestId: null,
+      ambiguous: true,
+      errorCode: "PROVIDER_JOB_FAILED",
+      diagnostic: {
+        code: 200,
+        message: "Missing taskId in createTask response. [redacted-data]",
+        fields: ["code", "data", "data.state"],
+      },
+    });
+    const service = makeService();
+
+    await service.processSubmit("gen-1");
+
+    const logs = warn.mock.calls.flat().join(" ");
+    expect(logs).toContain("Generation gen-1 failed: PROVIDER_JOB_FAILED detail=");
+    expect(logs).toContain("code=200");
+    expect(logs).toContain("fields=code,data,data.state");
+    expect(logs).not.toContain("data:image");
+    expect(logs).not.toContain("https://");
+    expect(mockTx.generation.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: GenerationStatus.FAILED,
+          failureReason: "PROVIDER_JOB_FAILED",
+        }),
+      }),
+    );
+    warn.mockRestore();
+  });
+
+  it("keeps the last sanitized detail when submit retries are exhausted", async () => {
+    const warn = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    const detail = "code=422 msg=[redacted-data] fields=code,msg";
+    mockPrisma.generation.findUnique.mockResolvedValue(
+      submitGeneration({
+        status: GenerationStatus.SUBMITTING,
+        attemptSubmitting: 5,
+      }),
+    );
+    const service = makeService();
+
+    await service.processSubmit("gen-1", detail);
+
+    const logs = warn.mock.calls.flat().join(" ");
+    expect(logs).toContain(
+      `Generation gen-1 failed: PROVIDER_JOB_FAILED detail=${detail}`,
+    );
+    warn.mockRestore();
+  });
+});
+
+describe("GenerationProcessorService failure refunds", () => {
+  function acceptedGeneration(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "gen-1",
+      userId: "user-1",
+      status: GenerationStatus.PROCESSING,
+      attemptPolling: 0,
+      providerKey: "KIE",
+      providerRequestId: "kie-task-1",
+      creditsReserved: 10,
+      providerCostMicros: 0,
+      watermarked: false,
+      inputValuesJson: {},
+      templateVersion: {},
+      model: { modelId: "bytedance/seedance-2-mini" },
+      ...overrides,
+    };
+  }
+
+  it("refunds reserved credits once when an accepted KIE job later fails", async () => {
+    mockPrisma.generation.findUnique.mockResolvedValue(acceptedGeneration());
+    mockProviders.poll = vi.fn().mockResolvedValue({
+      status: "failed",
+      error: "provider job failed",
+      diagnostic: {
+        code: 200,
+        message: "width below minimum",
+        fields: ["taskId", "failCode"],
+      },
+    });
+    const service = makeService();
+
+    await service.processPoll("gen-1");
+
+    expect(mockCredits.refundCredits).toHaveBeenCalledTimes(1);
+    expect(mockCredits.refundCredits).toHaveBeenCalledWith(
+      {
+        userId: "user-1",
+        amount: 10,
+        generationId: "gen-1",
+        reason: "Generation failed: PROVIDER_JOB_FAILED",
+      },
+      expect.anything(),
+    );
+    expect(mockProviderSpend.release).not.toHaveBeenCalled();
+  });
+
+  it("does not refund again when a duplicate failure event arrives", async () => {
+    const generation = acceptedGeneration();
+    mockPrisma.generation.findUnique
+      .mockResolvedValueOnce(generation)
+      .mockResolvedValueOnce({
+        ...generation,
+        status: GenerationStatus.FAILED,
+      });
+    const service = makeService();
+
+    await (service as any).failGeneration("gen-1", "PROVIDER_JOB_FAILED");
+    await (service as any).failGeneration("gen-1", "PROVIDER_JOB_FAILED");
+
+    expect(mockCredits.refundCredits).toHaveBeenCalledTimes(1);
   });
 });

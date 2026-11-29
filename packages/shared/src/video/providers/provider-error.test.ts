@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatProviderDiagnostic,
   toVideoProviderError,
   VideoProviderError,
   type ProviderErrorCode,
@@ -51,5 +52,19 @@ describe("provider errors", () => {
       expect(converted.message).not.toContain(marker);
     }
     expect(converted.message).not.toContain("https://");
+  });
+
+  it("formats sanitized diagnostic details for logs", () => {
+    expect(
+      formatProviderDiagnostic({
+        code: 422,
+        failCode: "400",
+        message: "[redacted-data]",
+        fields: ["code", "data", "data.taskId"],
+      }),
+    ).toBe(
+      "code=422 failCode=400 msg=[redacted-data] fields=code,data,data.taskId",
+    );
+    expect(formatProviderDiagnostic(undefined)).toBeUndefined();
   });
 });

@@ -40,6 +40,7 @@ export class GenerationsController {
   ) {
     const generation = await this.generations.createGeneration({
       userId: req.profile.id,
+      authUserId: req.profile.authUserId,
       templateId: dto.templateId,
       inputValues: dto.inputValues,
       idempotencyKey: dto.idempotencyKey,

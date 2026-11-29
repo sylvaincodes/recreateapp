@@ -2,15 +2,28 @@
 
 import { Button } from "@/components/ui/button"
 import { ApiError, api } from "@/lib/api"
-import type {
-  AdminGeneration,
-  AdminTemplate,
-  PricingPreviewResponse,
-  TemplateInputType,
-  TemplateMapsToKind
+import { downloadVideo, videoFileName } from "@/lib/download-video"
+import {
+  resolveReferenceImageLimits,
+  type AdminGeneration,
+  type AdminTemplate,
+  type ModelCapabilities,
+  type PricingPreviewResponse,
+  type TemplateInputType,
+  type TemplateMapsToKind
 } from "@repo/shared"
-import { Image as ImageIcon, Loader2, Play, RefreshCw, Text as TextIcon, Video } from "lucide-react"
+import {
+  Download,
+  Image as ImageIcon,
+  Loader2,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Text as TextIcon,
+  Video,
+} from "lucide-react"
 import { useEffect, useState } from "react"
+import { GenerationVideoModal } from "./GenerationVideoModal"
 import { ImageUpload } from "./ImageUpload"
 
 type TemplateInputField = {
@@ -73,7 +86,9 @@ function getGenerationErrorMessage(error: unknown): string {
 export function GenerationForm({ template }: GenerationFormProps) {
 
   const version = template.activeVersion
-  console.log("sdsd", version)
+  const referenceImageLimits = resolveReferenceImageLimits(
+    (version?.capabilities ?? null) as ModelCapabilities | null,
+  )
   const fields: TemplateInputField[] = (version?.inputs ?? []).map((input) => ({
     key: input.key,
     type: input.type as TemplateInputType,
@@ -92,6 +107,7 @@ export function GenerationForm({ template }: GenerationFormProps) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isPolling, setIsPolling] = useState(false)
   const [generation, setGeneration] = useState<AdminGeneration | null>(null)
+  const [videoModalOpen, setVideoModalOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [formValues, setFormValues] = useState<Record<string, string | null>>({})
 
@@ -138,7 +154,6 @@ export function GenerationForm({ template }: GenerationFormProps) {
             }).filter(([, v]) => v !== undefined)
           ),
         })
-        console.log("result:",result);
         if (!cancelled) {
           setPricing(result)
         }
@@ -172,6 +187,7 @@ export function GenerationForm({ template }: GenerationFormProps) {
       })
 
       setGeneration(created as AdminGeneration)
+      setVideoModalOpen(false)
       setIsPolling(true)
     } catch (err: unknown) {
       setError(getGenerationErrorMessage(err))
@@ -226,6 +242,7 @@ export function GenerationForm({ template }: GenerationFormProps) {
   const handleRetry = () => {
     setError(null)
     setGeneration(null)
+    setVideoModalOpen(false)
     setIsPolling(false)
   }
 
@@ -332,6 +349,8 @@ export function GenerationForm({ template }: GenerationFormProps) {
                           setFormValues({ ...formValues, [field.key]: val })
                         }
                         label={field.label}
+                        modelId={version?.modelId}
+                        limits={referenceImageLimits}
                       />
                     </div>
                   )
@@ -417,12 +436,13 @@ export function GenerationForm({ template }: GenerationFormProps) {
 
             <Button
               type="button"
+              title="Generate video"
               disabled={
                 isSubmitting ||
                 isPolling ||
                 (creditCost > 0 && balance !== null && balance < creditCost)
               }
-              className="w-full bg-accent hover:bg-accent-dim disabled:opacity-50"
+              className="group w-full bg-accent hover:bg-accent-dim disabled:opacity-50"
               onClick={handleSubmit}
             >
               {isSubmitting ? (
@@ -432,7 +452,9 @@ export function GenerationForm({ template }: GenerationFormProps) {
               ) : (
                 <Play className="h-4 w-4" />
               )}
-              {isSubmitting || isPolling ? "Processing…" : "Generate Video"}
+              <span className="group-hover:underline">
+                {isSubmitting || isPolling ? "Processing…" : "Generate Video"}
+              </span>
             </Button>
             {/* Generation status & result */}
             <div className="flex-1 rounded-xl border border-line bg-surface p-4">
@@ -457,9 +479,9 @@ export function GenerationForm({ template }: GenerationFormProps) {
                           Video Ready
                         </span>
                       </div>
-                      <div className="aspect-[16/9] w-full rounded-xl border border-line bg-surface-2 overflow-hidden flex items-center justify-center">
+                      <div className="relative aspect-[16/9] w-full overflow-hidden rounded-xl border border-line bg-surface-2">
                         <video
-                          className="w-full h-full object-cover"
+                          className="h-full w-full object-cover"
                           autoPlay
                           loop
                           muted
@@ -471,16 +493,69 @@ export function GenerationForm({ template }: GenerationFormProps) {
                           ) : null}
                           Your browser does not support the video tag.
                         </video>
+                        {generation.outputUrl && (
+                          <button
+                            type="button"
+                            title="Play video"
+                            aria-label="Play video"
+                            onClick={() => setVideoModalOpen(true)}
+                            className="group absolute inset-0 flex items-center justify-center bg-black/30 transition-colors hover:bg-black/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          >
+                            <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/40 bg-black/60 text-white transition-colors group-hover:border-accent group-hover:text-accent">
+                              <Play className="h-5 w-5 fill-current" />
+                            </span>
+                            <span className="pointer-events-none absolute bottom-3 rounded-full bg-black/60 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-white/80 opacity-0 transition-opacity group-hover:opacity-100">
+                              Play full video
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <Button
+                          type="button"
+                          title="Play video"
+                          variant="outline"
+                          disabled={!generation.outputUrl}
+                          className="group w-full hover:border-accent/50 hover:text-accent"
+                          onClick={() => setVideoModalOpen(true)}
+                        >
+                          <Play className="h-4 w-4" />
+                          <span className="group-hover:underline">Play</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          title="Download video"
+                          variant="outline"
+                          disabled={!generation.outputUrl}
+                          className="group w-full hover:border-accent/50 hover:text-accent"
+                          onClick={() => {
+                            if (generation.outputUrl) {
+                              void downloadVideo(
+                                generation.outputUrl,
+                                videoFileName(generation),
+                              )
+                            }
+                          }}
+                        >
+                          <Download className="h-4 w-4" />
+                          <span className="group-hover:underline">Download</span>
+                        </Button>
                       </div>
                       <Button
+                        type="button"
+                        title="Generate another video"
                         variant="outline"
-                        className="w-full"
+                        className="group w-full hover:border-accent/50 hover:text-accent"
                         onClick={() => {
                           setGeneration(null)
+                          setVideoModalOpen(false)
                           setIsPolling(false)
                         }}
                       >
-                        Generate Another
+                        <RotateCcw className="h-4 w-4" />
+                        <span className="group-hover:underline">
+                          Generate Another
+                        </span>
                       </Button>
                     </div>
                   )}
@@ -496,8 +571,15 @@ export function GenerationForm({ template }: GenerationFormProps) {
                       {generation.failureReason && (
                         <p className="text-xs text-red-400">{generation.failureReason}</p>
                       )}
-                      <Button variant="outline" className="w-full" onClick={handleRetry}>
-                        Try Again
+                      <Button
+                        type="button"
+                        title="Try generating again"
+                        variant="outline"
+                        className="group w-full hover:border-accent/50 hover:text-accent"
+                        onClick={handleRetry}
+                      >
+                        <RotateCcw className="h-4 w-4" />
+                        <span className="group-hover:underline">Try Again</span>
                       </Button>
                     </div>
                   )}
@@ -528,7 +610,13 @@ export function GenerationForm({ template }: GenerationFormProps) {
           </div>
 
         </div>
-      </div>
 
+      <GenerationVideoModal
+        generation={generation}
+        open={videoModalOpen}
+        onClose={() => setVideoModalOpen(false)}
+        posterUrl={template.activeVersion?.posterUrl}
+      />
+    </div>
   )
 }

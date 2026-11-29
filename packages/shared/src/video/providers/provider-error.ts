@@ -15,6 +15,35 @@ export type ProviderErrorCode = (typeof PROVIDER_ERROR_CODES)[number];
 
 export type GenerationFailureCode = ProviderErrorCode | "GENERATION_FAILED";
 
+/**
+ * Server-side diagnostic details from a provider response. These are never
+ * surfaced to users and must be sanitized before being logged.
+ */
+export interface ProviderDiagnostic {
+  code?: number | string;
+  message?: string;
+  failCode?: string;
+  /** Top-level and one-level nested response field names, never values. */
+  fields?: string[];
+}
+
+/** Format sanitized provider details for internal failure logs. */
+export function formatProviderDiagnostic(
+  diagnostic?: ProviderDiagnostic,
+): string | undefined {
+  if (!diagnostic) return undefined;
+
+  const parts: string[] = [];
+  if (diagnostic.code !== undefined) parts.push(`code=${diagnostic.code}`);
+  if (diagnostic.failCode) parts.push(`failCode=${diagnostic.failCode}`);
+  if (diagnostic.message) parts.push(`msg=${diagnostic.message}`);
+  if (diagnostic.fields && diagnostic.fields.length > 0) {
+    parts.push(`fields=${diagnostic.fields.join(",")}`);
+  }
+
+  return parts.length > 0 ? parts.join(" ") : undefined;
+}
+
 const DEFAULT_MESSAGES: Record<ProviderErrorCode, string> = {
   UNKNOWN_PROVIDER: "Unknown video provider.",
   PROVIDER_DISABLED: "Video provider is disabled.",
@@ -29,16 +58,19 @@ const DEFAULT_MESSAGES: Record<ProviderErrorCode, string> = {
 export class VideoProviderError extends Error {
   public readonly code: ProviderErrorCode;
   public readonly providerKey?: ProviderKey;
+  public readonly diagnostic?: ProviderDiagnostic;
 
   constructor(
     code: ProviderErrorCode,
     message?: string,
     providerKey?: ProviderKey,
+    diagnostic?: ProviderDiagnostic,
   ) {
     super(message ?? DEFAULT_MESSAGES[code]);
     this.name = "VideoProviderError";
     this.code = code;
     this.providerKey = providerKey;
+    this.diagnostic = diagnostic;
   }
 }
 

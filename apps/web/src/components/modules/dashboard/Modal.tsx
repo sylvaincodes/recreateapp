@@ -6,10 +6,28 @@ export interface ModalProps {
   open: boolean
   onClose: () => void
   title?: string
+  closeOnEscape?: boolean
   children: React.ReactNode
 }
 
-export function Modal({ open, onClose, title, children }: ModalProps) {
+export function Modal({
+  open,
+  onClose,
+  title,
+  closeOnEscape = false,
+  children,
+}: ModalProps) {
+  React.useEffect(() => {
+    if (!open || !closeOnEscape) return
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose()
+    }
+
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [open, closeOnEscape, onClose])
+
   if (!open) return null
 
   return (
@@ -31,6 +49,7 @@ export function Modal({ open, onClose, title, children }: ModalProps) {
                 onClick={onClose}
                 className="rounded-full p-1.5 text-muted hover:bg-surface-2 hover:text-foreground transition-colors"
                 aria-label="Close modal"
+                title="Close modal"
               >
                 <span className="sr-only">Close</span>
                 <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">

@@ -15,6 +15,12 @@ import {
   type ProviderKey,
 } from "@prisma/client";
 import { ProviderSpendService } from "../provider-settings/provider-spend.service.js";
+import {
+  formatProviderDiagnostic,
+  isVideoProviderError,
+  sanitizeLogText,
+  type ProviderDiagnostic,
+} from "@repo/shared/video";
 
 const MAX_SUBMIT_ATTEMPTS = 5;
 const MAX_POLL_ATTEMPTS = 120;
@@ -35,7 +41,26 @@ export class GenerationProcessorService {
     private readonly providerSpend: ProviderSpendService,
   ) {}
 
-  async processSubmit(generationId: string) {
+  private safeErrorMessage(error: unknown): string | undefined {
+    const raw = error instanceof Error ? error.message : String(error);
+    return sanitizeLogText(raw);
+  }
+
+  private failureDetailFor(
+    error: unknown,
+    diagnostic?: ProviderDiagnostic,
+  ): string | undefined {
+    const resolvedDiagnostic =
+      diagnostic ??
+      (isVideoProviderError(error) ? error.diagnostic : undefined);
+    const parts = [
+      this.safeErrorMessage(error),
+      formatProviderDiagnostic(resolvedDiagnostic),
+    ];
+    return parts.filter(Boolean).join(" ") || undefined;
+  }
+
+  async processSubmit(generationId: string, previousDetail?: string) {
     const generation = await this.prisma.generation.findUnique({
       where: { id: generationId },
       include: {
@@ -60,7 +85,8 @@ export class GenerationProcessorService {
     if (generation.attemptSubmitting >= MAX_SUBMIT_ATTEMPTS) {
       await this.failGeneration(
         generationId,
-        `Max submit attempts (${MAX_SUBMIT_ATTEMPTS}) exhausted`,
+        "PROVIDER_JOB_FAILED",
+        previousDetail ?? `max submit attempts (${MAX_SUBMIT_ATTEMPTS}) exhausted`,
       );
       return;
     }
@@ -84,7 +110,23 @@ export class GenerationProcessorService {
     try {
       const result = await this.providers.submit(generation);
 
-      if (result.ambiguous) {
+      if (process.env.NODE_ENV !== "production") {
+        this.logger.debug(
+          `[DEV] Provider submit result generation=${generationId} hasRequestId=${Boolean(result.requestId)} errorCode=${result.errorCode ?? "none"}`,
+        );
+      }
+
+      const diagnosticDetail = formatProviderDiagnostic(result.diagnostic);
+      if (diagnosticDetail) {
+        this.logger.warn(
+          `Provider diagnostic generation=${generationId} ${diagnosticDetail}`,
+        );
+      }
+
+      // A timeout may have created a job that we cannot identify yet, so it
+      // still needs reconciliation. A definitive submit failure must not be
+      // retried forever with the same payload.
+      if (result.ambiguous && result.errorCode === "PROVIDER_TIMEOUT") {
         await this.prisma.generation.update({
           where: { id: generationId },
           data: { status: GenerationStatus.AMBIGUOUS_SUBMISSION },
@@ -95,6 +137,17 @@ export class GenerationProcessorService {
           { generationId, reason: "ambiguous_submission_reconciliation" },
           5000,
         );
+        return;
+      }
+
+      if (result.ambiguous || !result.requestId) {
+        const code = result.errorCode ?? "PROVIDER_JOB_FAILED";
+        const detail =
+          diagnosticDetail ?? "submit returned no provider request ID";
+        this.logger.warn(
+          `Submit failed generation=${generationId} code=${code} detail=${detail}`,
+        );
+        await this.failGeneration(generationId, code, detail);
         return;
       }
 
@@ -113,13 +166,17 @@ export class GenerationProcessorService {
         POLL_INTERVAL_MS,
       );
     } catch (error) {
-      this.logger.error(
-        `Generation ${generationId} submit failed: ${(error as Error).message}`,
+      const code = isVideoProviderError(error)
+        ? error.code
+        : "PROVIDER_JOB_FAILED";
+      const detail = this.failureDetailFor(error);
+      this.logger.warn(
+        `Submit failed generation=${generationId} code=${code} detail=${detail ?? "none"}`,
       );
       await this.outbox.createEvent(
         "generation.submit",
         generationId,
-        { generationId },
+        { generationId, detail },
         5000 * (generation.attemptSubmitting + 1),
       );
     }
@@ -148,7 +205,8 @@ export class GenerationProcessorService {
     if (generation.attemptPolling >= MAX_POLL_ATTEMPTS) {
       await this.failGeneration(
         generationId,
-        `Max poll attempts (${MAX_POLL_ATTEMPTS}) exhausted`,
+        "PROVIDER_TIMEOUT",
+        `max poll attempts (${MAX_POLL_ATTEMPTS}) exhausted`,
       );
       return;
     }
@@ -156,7 +214,8 @@ export class GenerationProcessorService {
     if (!generation.providerRequestId) {
       await this.failGeneration(
         generationId,
-        "No provider request ID for polling",
+        "PROVIDER_JOB_FAILED",
+        "no provider request ID available for polling",
       );
       return;
     }
@@ -165,7 +224,8 @@ export class GenerationProcessorService {
     if (!endpointId) {
       await this.failGeneration(
         generationId,
-        "No model endpoint for polling",
+        "GENERATION_FAILED",
+        "no model endpoint available for polling",
       );
       return;
     }
@@ -203,9 +263,22 @@ export class GenerationProcessorService {
       }
 
       if (result.status === "failed" || result.status === "FAILED") {
+        const diagnosticDetail = formatProviderDiagnostic(result.diagnostic);
+        const detail = [
+          this.safeErrorMessage(new Error(result.error ?? "provider job failed")),
+          diagnosticDetail,
+        ]
+          .filter(Boolean)
+          .join(" ");
+        if (diagnosticDetail) {
+          this.logger.warn(
+            `Provider diagnostic generation=${generationId} ${diagnosticDetail}`,
+          );
+        }
         await this.failGeneration(
           generationId,
-          result.error ?? "FAL job failed",
+          "PROVIDER_JOB_FAILED",
+          detail || undefined,
         );
         return;
       }
@@ -222,8 +295,9 @@ export class GenerationProcessorService {
         data: { attemptPolling: generation.attemptPolling + 1 },
       });
     } catch (error) {
-      this.logger.error(
-        `Generation ${generationId} poll failed: ${(error as Error).message}`,
+      const detail = this.failureDetailFor(error);
+      this.logger.warn(
+        `Poll failed generation=${generationId} detail=${detail ?? "none"}`,
       );
       await this.outbox.createEvent(
         "generation.poll",
@@ -254,7 +328,8 @@ export class GenerationProcessorService {
     if (generation.attemptFinalizing >= MAX_FINALIZE_ATTEMPTS) {
       await this.failGeneration(
         generationId,
-        `Max finalize attempts (${MAX_FINALIZE_ATTEMPTS}) exhausted`,
+        "GENERATION_FAILED",
+        `max finalize attempts (${MAX_FINALIZE_ATTEMPTS}) exhausted`,
       );
       return;
     }
@@ -318,13 +393,14 @@ export class GenerationProcessorService {
 
       this.logger.log(`Generation ${generationId} completed successfully`);
     } catch (error) {
-      this.logger.error(
-        `Generation ${generationId} finalize failed: ${(error as Error).message}`,
+      const detail = this.failureDetailFor(error);
+      this.logger.warn(
+        `Finalize failed generation=${generationId} detail=${detail ?? "none"}`,
       );
       await this.outbox.createEvent(
         "generation.finalize",
         generationId,
-        { generationId },
+        { generationId, detail },
         5000 * (generation.attemptFinalizing + 1),
       );
     }
@@ -374,13 +450,15 @@ export class GenerationProcessorService {
       } else {
         await this.failGeneration(
           generationId,
-          "No video URL in FAL webhook output",
+          "GENERATION_FAILED",
+          "no video URL in provider webhook output",
         );
       }
     } else if (statusUpper === "FAILED") {
       await this.failGeneration(
         generationId,
-        error?.message ?? "FAL job failed",
+        "PROVIDER_JOB_FAILED",
+        sanitizeLogText(String(error?.message ?? "provider job failed")),
       );
     } else {
       this.logger.log(`Generation ${generationId} FAL status: ${status}`);
@@ -397,7 +475,11 @@ export class GenerationProcessorService {
     return sanitized as Prisma.InputJsonValue;
   }
 
-  private async failGeneration(generationId: string, reason: string) {
+  private async failGeneration(
+    generationId: string,
+    reason: string,
+    detail?: string,
+  ) {
     const generation = await this.prisma.generation.findUnique({
       where: { id: generationId },
     });
@@ -425,17 +507,15 @@ export class GenerationProcessorService {
       }
 
       if (generation.creditsReserved > 0) {
-        await tx.creditTransaction.create({
-          data: {
+        await this.credits.refundCredits(
+          {
             userId: generation.userId,
-            type: "REFUND",
             amount: generation.creditsReserved,
-            balanceAfter: 0,
-            referenceType: "Generation",
-            referenceId: generationId,
+            generationId,
             reason: `Generation failed: ${reason}`,
           },
-        });
+          tx as any,
+        );
 
         await tx.auditLog.create({
           data: {
@@ -449,7 +529,9 @@ export class GenerationProcessorService {
       }
     });
 
-    this.logger.warn(`Generation ${generationId} failed: ${reason}`);
+    this.logger.warn(
+      `Generation ${generationId} failed: ${reason}${detail ? ` detail=${detail}` : ""}`,
+    );
   }
 }
 

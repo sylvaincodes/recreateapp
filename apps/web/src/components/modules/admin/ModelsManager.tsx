@@ -5,6 +5,7 @@ import { Pencil, Plus, RefreshCw, X, Trash2, Clock } from "lucide-react"
 import {
   PROVIDER_KEYS,
   providerLabel,
+  referenceImageLimitsSchema,
   type CreatePriceInput,
   type CreateProviderModelInput,
   type ModelCapabilities,
@@ -43,6 +44,7 @@ interface ModelFormState {
   referenceImagesField: string
   referenceImagesIsArray: boolean
   maxReferenceImages: string
+  referenceImageLimits: string
   referenceSyntax: string
   extraParams: string
   docsUrl: string
@@ -107,6 +109,7 @@ const EMPTY_FORM: ModelFormState = {
   referenceImagesField: "",
   referenceImagesIsArray: false,
   maxReferenceImages: "0",
+  referenceImageLimits: "",
   referenceSyntax: "",
   extraParams: "",
   docsUrl: "",
@@ -153,6 +156,9 @@ function toFormState(model: ProviderModel): ModelFormState {
     referenceImagesField: capabilities.referenceImagesField ?? "",
     referenceImagesIsArray: capabilities.referenceImagesIsArray ?? false,
     maxReferenceImages: String(capabilities.maxReferenceImages ?? 0),
+    referenceImageLimits: capabilities.referenceImageLimits
+      ? JSON.stringify(capabilities.referenceImageLimits, null, 2)
+      : "",
     referenceSyntax: capabilities.referenceSyntax
       ? JSON.stringify(capabilities.referenceSyntax, null, 2)
       : "",
@@ -377,6 +383,17 @@ export function ModelsManager() {
         extraParams = parsed as Record<string, unknown>
       }
 
+      let referenceImageLimits: ModelCapabilities["referenceImageLimits"] = null
+      if (form.referenceImageLimits.trim()) {
+        const parsed = referenceImageLimitsSchema.safeParse(
+          JSON.parse(form.referenceImageLimits),
+        )
+        if (!parsed.success) {
+          throw new Error("Reference image limits are invalid.")
+        }
+        referenceImageLimits = parsed.data
+      }
+
       let referenceSyntax: ModelCapabilities["referenceSyntax"] = null
       if (form.referenceSyntax.trim()) {
         const parsed: unknown = JSON.parse(form.referenceSyntax)
@@ -426,6 +443,7 @@ export function ModelsManager() {
           0,
           Number.parseInt(form.maxReferenceImages, 10) || 0,
         ),
+        referenceImageLimits,
         referenceSyntax,
         extraParams,
         docsUrl: form.docsUrl.trim() || null,
@@ -760,6 +778,21 @@ export function ModelsManager() {
                   updateField("maxReferenceImages", event.target.value)
                 }
                 className="input font-mono text-xs"
+              />
+            </Field>
+
+            <Field
+              label="Reference image limits (JSON)"
+              className="sm:col-span-2 lg:col-span-3"
+            >
+              <textarea
+                value={form.referenceImageLimits}
+                onChange={(event) =>
+                  updateField("referenceImageLimits", event.target.value)
+                }
+                rows={6}
+                placeholder='{ "minWidth": 300, "maxWidth": 6000, "minHeight": 300, "maxHeight": 6000, "minAspectRatio": 0.4, "maxAspectRatio": 2.5, "maxFileSizeBytes": 30000000, "allowedFormats": ["jpeg", "png", "webp", "gif"] }'
+                className="input min-h-36 py-3 font-mono text-xs"
               />
             </Field>
 

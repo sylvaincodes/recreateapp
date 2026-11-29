@@ -56,7 +56,10 @@ export class QStashController {
     switch (jobType) {
       case "generation.submit":
         if (generationId) {
-          await this.generations.processSubmit(generationId);
+          await this.generations.processSubmit(
+            generationId,
+            typeof payload.detail === "string" ? payload.detail : undefined,
+          );
         }
         break;
       case "generation.poll":

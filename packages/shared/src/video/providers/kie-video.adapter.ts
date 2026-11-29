@@ -1,8 +1,10 @@
 import type { ModelCapabilities } from "../../index.js";
+import { sanitizeLogText } from "../log-sanitizer.js";
 import {
   isVideoProviderError,
   toVideoProviderError,
   VideoProviderError,
+  type ProviderDiagnostic,
 } from "./provider-error.js";
 import type { ProviderKey } from "./provider-key.js";
 import type {
@@ -37,6 +39,75 @@ function stringValues(value: unknown): string[] {
 function isAbortError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   return (error as { name?: unknown }).name === "AbortError";
+}
+
+function isFetchableHttpUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function assertFetchableUrls(
+  values: string[],
+  field: string,
+  providerKey: ProviderKey,
+): void {
+  if (values.some((value) => !isFetchableHttpUrl(value))) {
+    throw new VideoProviderError(
+      "PROVIDER_JOB_FAILED",
+      undefined,
+      providerKey,
+      { message: `Invalid ${field}: expected a fetchable http(s) URL.` },
+    );
+  }
+}
+
+function diagnosticFields(
+  payload: Record<string, unknown>,
+): string[] | undefined {
+  const fields: string[] = [];
+  for (const [key, value] of Object.entries(payload)) {
+    fields.push(key);
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      for (const nestedKey of Object.keys(value)) {
+        fields.push(`${key}.${nestedKey}`);
+      }
+    }
+  }
+  return fields.length > 0 ? fields.slice(0, 30) : undefined;
+}
+
+function diagnosticFrom(
+  payload: Record<string, unknown>,
+  credential?: string,
+): ProviderDiagnostic | undefined {
+  const code = payload.code;
+  const rawMessage =
+    payload.msg ?? payload.failMsg ?? payload.message ?? payload.error;
+  const message =
+    typeof rawMessage === "string"
+      ? sanitizeLogText(rawMessage, [credential])
+      : undefined;
+  const failCode =
+    typeof payload.failCode === "string"
+      ? sanitizeLogText(payload.failCode, [credential])
+      : undefined;
+  const diagnosticCode =
+    typeof code === "number" || typeof code === "string" ? code : undefined;
+  const fields = diagnosticFields(payload);
+
+  if (
+    diagnosticCode === undefined &&
+    !message &&
+    !failCode &&
+    fields === undefined
+  ) {
+    return undefined;
+  }
+  return { code: diagnosticCode, message, failCode, fields };
 }
 
 function resultUrlsFrom(value: unknown): string[] {
@@ -89,10 +160,20 @@ export class KieVideoAdapter implements VideoProvider {
       );
       const taskId = this.taskIdFrom(payload);
       if (!taskId) {
+        const diagnostic = diagnosticFrom(payload, this.credentials);
         return {
           requestId: null,
           ambiguous: true,
           errorCode: "PROVIDER_JOB_FAILED",
+          diagnostic: {
+            ...diagnostic,
+            message: [
+              diagnostic?.message,
+              "Missing taskId in createTask response.",
+            ]
+              .filter(Boolean)
+              .join("; "),
+          },
         };
       }
       return { requestId: taskId, ambiguous: false };
@@ -134,6 +215,10 @@ export class KieVideoAdapter implements VideoProvider {
         error: "Video provider job failed.",
         costMicros: null,
         raw: payload,
+        diagnostic: diagnosticFrom(
+          { ...data, code: payload.code },
+          this.credentials,
+        ),
       };
     }
     return {
@@ -189,14 +274,32 @@ export class KieVideoAdapter implements VideoProvider {
         signal: controller.signal,
       });
 
-      if (!response.ok) {
-        throw this.errorForCode(response.status);
+      const text = await response.text();
+      let payload: Record<string, unknown> = {};
+      if (text) {
+        try {
+          const parsed = JSON.parse(text) as unknown;
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            payload = parsed as Record<string, unknown>;
+          }
+        } catch {
+          // A non-JSON error body still yields a typed provider error below.
+        }
       }
 
-      const payload = (await response.json()) as Record<string, unknown>;
-      const code = typeof payload?.code === "number" ? payload.code : 200;
+      if (!response.ok) {
+        throw this.errorForCode(
+          response.status,
+          diagnosticFrom(
+            { ...payload, code: payload.code ?? response.status },
+            this.credentials,
+          ),
+        );
+      }
+
+      const code = typeof payload.code === "number" ? payload.code : 200;
       if (code !== 200) {
-        throw this.errorForCode(code);
+        throw this.errorForCode(code, diagnosticFrom(payload, this.credentials));
       }
       return payload;
     } catch (error) {
@@ -210,25 +313,40 @@ export class KieVideoAdapter implements VideoProvider {
     }
   }
 
-  private errorForCode(code: number): VideoProviderError {
+  private errorForCode(
+    code: number,
+    diagnostic?: ProviderDiagnostic,
+  ): VideoProviderError {
     if (code === 401 || code === 402 || code === 404) {
       return new VideoProviderError(
         "PROVIDER_MISCONFIGURED",
         undefined,
         this.key,
+        diagnostic,
       );
     }
     if (code === 408 || code === 504) {
-      return new VideoProviderError("PROVIDER_TIMEOUT", undefined, this.key);
+      return new VideoProviderError(
+        "PROVIDER_TIMEOUT",
+        undefined,
+        this.key,
+        diagnostic,
+      );
     }
     if (code === 429 || code === 433) {
       return new VideoProviderError(
         "PROVIDER_RATE_LIMITED",
         undefined,
         this.key,
+        diagnostic,
       );
     }
-    return new VideoProviderError("PROVIDER_JOB_FAILED", undefined, this.key);
+    return new VideoProviderError(
+      "PROVIDER_JOB_FAILED",
+      undefined,
+      this.key,
+      diagnostic,
+    );
   }
 
   private taskIdFrom(payload: Record<string, unknown>): string | null {
@@ -284,6 +402,11 @@ export class KieVideoAdapter implements VideoProvider {
       const imageUrls = referenceInputs.flatMap((item) =>
         stringValues(values[item.key]),
       );
+      assertFetchableUrls(
+        imageUrls,
+        capabilities.referenceImagesField,
+        input.providerKey,
+      );
       providerInput[capabilities.referenceImagesField] =
         capabilities.referenceImagesIsArray === false
           ? (imageUrls[0] ?? null)
@@ -300,6 +423,11 @@ export class KieVideoAdapter implements VideoProvider {
           (url) => typeof url === "string" && url.length > 0,
         );
       }
+      assertFetchableUrls(
+        videos,
+        capabilities.sourceVideoField,
+        input.providerKey,
+      );
       providerInput[capabilities.sourceVideoField] =
         capabilities.sourceVideoIsArray ? videos : (videos[0] ?? null);
     }

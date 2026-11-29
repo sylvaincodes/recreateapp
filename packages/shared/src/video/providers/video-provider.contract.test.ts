@@ -25,7 +25,13 @@ const kieFetch = vi.fn();
 vi.stubGlobal("fetch", kieFetch);
 
 function kieResponse(body: unknown): Response {
-  return { ok: true, status: 200, json: async () => body } as Response;
+  const text = JSON.stringify(body);
+  return {
+    ok: true,
+    status: 200,
+    text: async () => text,
+    json: async () => body,
+  } as Response;
 }
 
 const input: SubmitVideoInput = {

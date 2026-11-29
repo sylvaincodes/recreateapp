@@ -33,10 +33,12 @@ import {
   buildModelPickerItems,
   compilePrompt,
   createTemplateSchema,
+  describeReferenceImageLimits,
   extractPlaceholders,
   groupModelPickerItems,
   normalizeSlug,
   providerLabel,
+  resolveReferenceImageLimits,
   type ModelPickerItem,
 } from "@repo/shared"
 import Link from "next/link"
@@ -1140,6 +1142,9 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                   {capabilities.referenceSyntax
                     ? `Use @key in the prompt. This model supports up to ${capabilities.maxReferenceImages ?? 0} reference image(s), emitted as ${capabilities.referenceSyntax.token}.`
                     : "This model does not document a prompt token for reference images. Use text placeholders only."}
+                </p>
+                <p className="mt-1 text-[10px] text-muted">
+                  {describeReferenceImageLimits(resolveReferenceImageLimits(capabilities))}
                 </p>
               </div>
 

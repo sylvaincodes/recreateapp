@@ -1,130 +1,128 @@
 "use client"
 
-import { useState, useCallback } from "react"
-import { Upload, Image as ImageIcon, X, Link as LinkIcon, ImageMinus as ImageMinusIcon } from "lucide-react"
+import { useCallback, useRef, useState } from "react"
+import { Upload, X } from "lucide-react"
+import {
+  DEFAULT_REFERENCE_IMAGE_LIMITS,
+  describeReferenceImageLimits,
+  referenceImageAccept,
+  referenceImageFormatFromMimeType,
+  resolveReferenceImageLimits,
+  validateReferenceImageMetadata,
+  type ReferenceImageLimits,
+} from "@repo/shared"
+import { api } from "@/lib/api"
 
 interface ImageUploadProps {
   value: string | null
   onChange: (value: string | null) => void
   label?: string
-  accept?: string
-  maxSizeMB?: number
+  modelId?: string
+  limits?: ReferenceImageLimits | null
+}
+
+async function readImageDimensions(file: File) {
+  if (typeof createImageBitmap === "function") {
+    const bitmap = await createImageBitmap(file)
+    const dimensions = { width: bitmap.width, height: bitmap.height }
+    bitmap.close?.()
+    return dimensions
+  }
+
+  return await new Promise<{ width: number; height: number }>((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file)
+    const image = new Image()
+    image.onload = () => {
+      URL.revokeObjectURL(objectUrl)
+      resolve({ width: image.naturalWidth, height: image.naturalHeight })
+    }
+    image.onerror = () => {
+      URL.revokeObjectURL(objectUrl)
+      reject(new Error("unreadable_image"))
+    }
+    image.src = objectUrl
+  })
 }
 
 export function ImageUpload({
   value,
   onChange,
   label = "Reference Image",
-  accept = "image/jpeg,image/png,image/webp,image/avif",
-  maxSizeMB = 10,
+  modelId,
+  limits,
 }: ImageUploadProps) {
+  const resolvedLimits = resolveReferenceImageLimits(
+    limits ? { referenceImageLimits: limits } : undefined,
+  )
+  const accept = referenceImageAccept(resolvedLimits)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
-
-  const handleUrlChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const url = e.target.value.trim()
-      if (!url) {
-        setPreviewUrl(null)
-        setUploadError(null)
-        onChange(null)
-        return
-      }
-      try {
-        new URL(url)
-        setPreviewUrl(url)
-        setUploadError(null)
-        onChange(url)
-      } catch {
-        setUploadError("Invalid URL")
-      }
-    },
-    [onChange],
-  )
 
   const handleFileChange = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0]
       if (!file) return
 
-      if (!accept.includes(file.type)) {
-        setUploadError("Invalid file type")
-        return
-      }
-
-      if (file.size > maxSizeMB * 1024 * 1024) {
-        setUploadError(`File too large (max ${maxSizeMB}MB)`)
-        return
-      }
-
       setUploading(true)
       setUploadError(null)
 
       try {
-        const formData = new FormData()
-        formData.append("file", file)
-        formData.append("fileName", file.name)
-        formData.append("contentType", file.type)
-        formData.append("kind", "output")
-        formData.append("size", file.size.toString())
-
-        const presignedResponse = await fetch("/api/v1/uploads/presign", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            fileName: file.name,
-            contentType: file.type,
-            kind: "output",
+        const format = referenceImageFormatFromMimeType(file.type)
+        const dimensions = await readImageDimensions(file)
+        const issues = validateReferenceImageMetadata(
+          {
+            width: dimensions.width,
+            height: dimensions.height,
+            format,
+            mimeType: file.type,
             size: file.size,
-          }),
-        })
-
-        if (!presignedResponse.ok) {
-          throw new Error("Failed to get upload URL")
+          },
+          resolvedLimits,
+        )
+        if (issues.length > 0) {
+          setUploadError(issues[0]?.message ?? "Invalid reference image.")
+          setPreviewUrl(null)
+          onChange(null)
+          return
         }
 
-        const presignedData = await presignedResponse.json()
-
-        const uploadResponse = await fetch(presignedData.uploadUrl, {
-          method: "PUT",
-          body: file,
-          headers: {
-            "Content-Type": file.type,
-          },
+        const presigned = await api.uploads.presign({
+          fileName: file.name,
+          contentType: file.type,
+          kind: "reference_image",
+          modelId,
+          size: file.size,
         })
 
+        const uploadResponse = await fetch(presigned.uploadUrl, {
+          method: "PUT",
+          body: file,
+          headers: { "Content-Type": file.type },
+        })
         if (!uploadResponse.ok) {
           throw new Error("Upload failed")
         }
 
-        const completeResponse = await fetch("/api/v1/uploads/complete", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ key: presignedData.key }),
-        })
-
-        if (!completeResponse.ok) {
-          throw new Error("Failed to complete upload")
-        }
-
-        const completeData = await completeResponse.json()
-        const publicUrl = completeData.publicUrl
-
-        setPreviewUrl(publicUrl)
+        const completed = await api.uploads.complete(presigned.key)
+        setPreviewUrl(completed.publicUrl)
         setUploadError(null)
-        onChange(publicUrl)
-      } catch {
-        setUploadError("Upload failed. Please try again.")
+        onChange(completed.publicUrl)
+      } catch (error) {
+        setUploadError(
+          error instanceof Error && error.message === "unreadable_image"
+            ? "Reference image could not be read."
+            : "Upload failed. Please try again.",
+        )
+        setPreviewUrl(null)
+        onChange(null)
       } finally {
         setUploading(false)
+        e.target.value = ""
       }
     },
-    [accept, maxSizeMB, onChange],
+    [modelId, onChange, resolvedLimits],
   )
 
   const handleRemove = useCallback(() => {
@@ -140,6 +138,9 @@ export function ImageUpload({
       <label className="flex items-center gap-2 text-sm font-medium text-foreground">
         {label}
       </label>
+      <p className="text-[10px] text-muted">
+        {describeReferenceImageLimits(resolvedLimits)}
+      </p>
 
       {uploadError && (
         <div className="rounded-lg border border-red-500/25 bg-red-500/10 p-3 text-sm text-red-400">
@@ -161,6 +162,7 @@ export function ImageUpload({
             />
           </div>
           <button
+            type="button"
             onClick={handleRemove}
             className="absolute -top-2 -right-2 rounded-full p-1.5 text-red-400 hover:bg-red-500/20 hover:text-red-500 transition-colors"
             aria-label="Remove image"
@@ -170,38 +172,24 @@ export function ImageUpload({
         </div>
       ) : (
         <div className="flex items-center gap-3 p-3 rounded-lg border border-line-strong bg-surface-2/50">
-          <div className="flex flex-col items-center gap-1 text-center">
-            <Upload className="h-6 w-6 text-muted" />
-            <span className="text-xs text-muted uppercase tracking-wider">
-              Upload image
-            </span>
-          </div>
           <input
+            ref={fileInputRef}
             type="file"
             accept={accept}
             onChange={handleFileChange}
             className="hidden"
           />
-          <div className="flex-1"></div>
-          <button
-            type="button"
-            onClick={() => {
-              // Focus hidden file input via label click alternative
-              // We'll use a separate paste button instead
-            }}
-            className="hidden"
-          />
-          <div className="flex items-center gap-2 px-4 py-2 rounded-lg border border-line-strong bg-surface text-xs text-muted cursor-pointer hover:bg-surface-2 hover:text-foreground transition-colors">
-            <LinkIcon className="h-3 w-3" />
-            <span>Paste URL</span>
+          <Upload className="h-6 w-6 text-muted" />
+          <div className="flex-1">
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => fileInputRef.current?.click()}
+              className="rounded-lg border border-line-strong bg-surface px-4 py-2 text-xs text-foreground hover:bg-surface-2 disabled:opacity-60"
+            >
+              {uploading ? "Uploading…" : "Upload image"}
+            </button>
           </div>
-          <input
-            type="text"
-            placeholder="Paste image URL"
-            value={value || ""}
-            onChange={handleUrlChange}
-            className="flex-1 rounded-full border border-line-strong bg-surface py-2 pl-4 pr-4 text-sm text-foreground outline-none transition-colors focus:border-accent/60 placeholder:text-faint"
-          />
         </div>
       )}
     </div>

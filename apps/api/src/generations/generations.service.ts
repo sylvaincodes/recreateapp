@@ -11,14 +11,22 @@ import { GenerationStatus, Prisma, TemplateMapsTo } from "@prisma/client";
 import {
   compilePrompt,
   resolvePricingSnapshot,
+  resolveReferenceImageLimits,
+  validateReferenceImageMetadata,
   validateTemplateBindings,
   type ModelCapabilities,
   type PricingSnapshot,
+  type ReferenceImageIssue,
 } from "@repo/shared";
 import {
   applyWatermark,
+  formatProviderDiagnostic,
   isVideoProviderError,
+  sanitizeLogText,
+  secretsFromUrl,
+  toArrayBufferBody,
   type GenerationFailureCode,
+  type ProviderDiagnostic,
   type ProviderKey,
   type VideoProviderRegistry,
   type VideoTemplateVersion,
@@ -68,12 +76,14 @@ export class GenerationsService {
 
   async createGeneration({
     userId,
+    authUserId,
     templateId,
     inputValues,
     idempotencyKey,
     role,
   }: {
     userId: string;
+    authUserId?: string;
     templateId: string;
     inputValues: Record<string, any>;
     idempotencyKey?: string;
@@ -142,6 +152,21 @@ export class GenerationsService {
         issues,
       });
     }
+
+    // Reference media must be backed by an asset in our own storage and meet
+    // the model's limits. This runs before any credits are reserved.
+    await this.assertReferenceMedia(
+      version.inputs as Array<{
+        key: string;
+        type?: string | null;
+        mapsTo?: string | null;
+        required?: boolean | null;
+      }>,
+      inputValues,
+      capabilities,
+      userId,
+      authUserId,
+    );
 
     // Fetch platform pricing settings and model-specific markup override
     const [platformSettings, modelMarkupOverride] = await Promise.all([
@@ -473,7 +498,11 @@ export class GenerationsService {
       try {
         provider = this.providers.resolve(generation.providerKey);
       } catch (error) {
-        await this.failGeneration(generationId, this.failureCodeFor(error));
+        await this.failGeneration(
+          generationId,
+          this.failureCodeFor(error),
+          this.failureDetailFor(error),
+        );
         return;
       }
 
@@ -481,14 +510,22 @@ export class GenerationsService {
       const version =
         generation.templateVersion ?? generation.template?.publishedVersion;
       if (!version) {
-        await this.failGeneration(generationId, "GENERATION_FAILED");
+        await this.failGeneration(
+          generationId,
+          "GENERATION_FAILED",
+          "template version unavailable",
+        );
         return;
       }
 
       const model = generation.model;
       const capabilities = model?.capabilities as ModelCapabilities | null | undefined;
       if (!model || !capabilities) {
-        await this.failGeneration(generationId, "GENERATION_FAILED");
+        await this.failGeneration(
+          generationId,
+          "GENERATION_FAILED",
+          "model or capabilities unavailable",
+        );
         return;
       }
 
@@ -524,7 +561,11 @@ export class GenerationsService {
       });
 
       if (compiled.issues.some((i) => i.code === "missing_value")) {
-        await this.failGeneration(generationId, "GENERATION_FAILED");
+        await this.failGeneration(
+          generationId,
+          "GENERATION_FAILED",
+          "missing required input value",
+        );
         return;
       }
 
@@ -535,6 +576,10 @@ export class GenerationsService {
         );
         if (referenceUrl) referenceVideoUrls.push(referenceUrl);
       }
+
+      this.devLog(
+        `Provider submit generation=${generationId} endpoint=${endpointId} inputKeys=${Object.keys(values).join(",")}`,
+      );
 
       let submitResult;
       try {
@@ -548,15 +593,31 @@ export class GenerationsService {
           referenceVideoUrls,
         });
       } catch (error) {
-        await this.failGeneration(generationId, this.failureCodeFor(error));
+        const diagnostic = isVideoProviderError(error)
+          ? error.diagnostic
+          : undefined;
+        const detail = this.failureDetailFor(error, diagnostic);
+        this.logger.warn(
+          `Submit failed generation=${generationId} code=${this.failureCodeFor(error)} detail=${detail ?? "none"}`,
+        );
+        this.logProviderDiagnostic(generationId, diagnostic);
+        await this.failGeneration(generationId, this.failureCodeFor(error), detail);
         return;
       }
 
+      this.devLog(
+        `Provider submit result generation=${generationId} hasRequestId=${Boolean(submitResult.requestId)} errorCode=${submitResult.errorCode ?? "none"}`,
+      );
+
       if (submitResult.ambiguous || !submitResult.requestId) {
-        await this.failGeneration(
-          generationId,
-          submitResult.errorCode ?? "PROVIDER_JOB_FAILED",
+        const code = submitResult.errorCode ?? "PROVIDER_JOB_FAILED";
+        const detail =
+          formatProviderDiagnostic(submitResult.diagnostic) ??
+          "submit returned no requestId";
+        this.logger.warn(
+          `Submit failed generation=${generationId} code=${code} detail=${detail}`,
         );
+        await this.failGeneration(generationId, code, detail);
         return;
       }
 
@@ -575,10 +636,21 @@ export class GenerationsService {
         try {
           pollResult = await provider.poll({ providerKey, endpointId, requestId });
         } catch (error) {
+          this.logProviderDiagnostic(
+            generationId,
+            isVideoProviderError(error) ? error.diagnostic : undefined,
+          );
           this.logger.warn(
             `Provider status poll failed with code ${this.failureCodeFor(error)}`,
           );
           continue;
+        }
+
+        if (pollResult.status === "FAILED") {
+          const detail = formatProviderDiagnostic(pollResult.diagnostic);
+          this.logProviderDiagnostic(generationId, pollResult.diagnostic);
+          await this.failGeneration(generationId, "PROVIDER_JOB_FAILED", detail);
+          return;
         }
 
         if (pollResult.status === "COMPLETED") {
@@ -587,7 +659,16 @@ export class GenerationsService {
             videoUrl = result.videoUrl;
             actualCostMicros = result.costMicros ?? null;
           } catch (error) {
-            await this.failGeneration(generationId, this.failureCodeFor(error));
+            const detail = this.failureDetailFor(error);
+            this.logProviderDiagnostic(
+              generationId,
+              isVideoProviderError(error) ? error.diagnostic : undefined,
+            );
+            await this.failGeneration(
+              generationId,
+              this.failureCodeFor(error),
+              detail,
+            );
             return;
           }
           break;
@@ -595,7 +676,11 @@ export class GenerationsService {
       }
 
       if (!videoUrl) {
-        await this.failGeneration(generationId, "PROVIDER_TIMEOUT");
+        await this.failGeneration(
+          generationId,
+          "PROVIDER_TIMEOUT",
+          `no completed video URL after ${VIDEO_MAX_POLL_ATTEMPTS} polls`,
+        );
         return;
       }
 
@@ -612,8 +697,12 @@ export class GenerationsService {
           generation.id,
           generation.watermarked,
         );
-      } catch {
-        await this.failGeneration(generationId, "GENERATION_FAILED");
+      } catch (error) {
+        const detail = this.safeErrorMessage(error);
+        this.logger.warn(
+          `Generation ${generationId} output upload failed: ${detail ?? "none"}`,
+        );
+        await this.failGeneration(generationId, "GENERATION_FAILED", detail);
         return;
       }
 
@@ -639,7 +728,11 @@ export class GenerationsService {
 
       this.logger.log(`Generation ${generationId} completed successfully`);
     } catch (error) {
-      await this.failGeneration(generationId, this.failureCodeFor(error));
+      await this.failGeneration(
+        generationId,
+        this.failureCodeFor(error),
+        this.failureDetailFor(error),
+      );
     } finally {
       this.processing.delete(generationId);
     }
@@ -649,9 +742,178 @@ export class GenerationsService {
     return isVideoProviderError(error) ? error.code : "GENERATION_FAILED";
   }
 
+  private async assertReferenceMedia(
+    inputs: Array<{
+      key: string;
+      type?: string | null;
+      mapsTo?: string | null;
+      required?: boolean | null;
+    }>,
+    values: Record<string, unknown>,
+    capabilities: ModelCapabilities,
+    profileId: string,
+    authUserId?: string,
+  ): Promise<void> {
+    const limits = resolveReferenceImageLimits(capabilities);
+    const issues: ReferenceImageIssue[] = [];
+    const ownerIds =
+      authUserId && authUserId !== profileId
+        ? [profileId, authUserId]
+        : [profileId];
+    let imageCount = 0;
+
+    for (const input of inputs) {
+      const type = String(input.type ?? "").toUpperCase();
+      const mapsTo = String(input.mapsTo ?? "").toUpperCase();
+      const isImage =
+        type === "IMAGE" ||
+        mapsTo === "REFERENCE_IMAGE" ||
+        mapsTo === "START_FRAME" ||
+        mapsTo === "END_FRAME";
+      const isReferenceMedia =
+        isImage || type === "VIDEO" || mapsTo === "REFERENCE_IMAGE";
+      if (!isReferenceMedia) continue;
+
+      const raw = values[input.key];
+      const candidates = Array.isArray(raw) ? raw : [raw];
+      const present = candidates.filter(
+        (candidate) =>
+          candidate !== undefined && candidate !== null && candidate !== "",
+      );
+
+      if (input.required && present.length === 0) {
+        issues.push({
+          path: input.key,
+          message: "Upload an image before generating.",
+          code: "missing_value",
+        });
+        continue;
+      }
+
+      if (isImage) imageCount += present.length;
+
+      for (const candidate of present) {
+        const storageKey =
+          typeof candidate === "string"
+            ? this.storage.storageKeyFromPublicUrl(candidate)
+            : null;
+        if (!storageKey) {
+          issues.push({
+            path: input.key,
+            message: "Reference media must be uploaded to this site.",
+            code: "invalid_source",
+          });
+          continue;
+        }
+
+        const asset = await this.prisma.asset.findFirst({
+          where: { storageKey, owner: { in: ownerIds } },
+          select: {
+            mimeType: true,
+            size: true,
+            width: true,
+            height: true,
+            format: true,
+            moderationStatus: true,
+          },
+        });
+        if (!asset) {
+          issues.push({
+            path: input.key,
+            message: "Reference media could not be found.",
+            code: "asset_not_found",
+          });
+          continue;
+        }
+        if (asset.moderationStatus === "REJECTED") {
+          issues.push({
+            path: input.key,
+            message: "Reference media is not available.",
+            code: "asset_rejected",
+          });
+          continue;
+        }
+
+        if (isImage) {
+          issues.push(
+            ...validateReferenceImageMetadata(
+              {
+                width: asset.width,
+                height: asset.height,
+                format: asset.format,
+                mimeType: asset.mimeType,
+                size: asset.size,
+              },
+              limits,
+              input.key,
+            ),
+          );
+        }
+      }
+    }
+
+    const maxImages = capabilities.maxReferenceImages;
+    if (
+      typeof maxImages === "number" &&
+      Number.isFinite(maxImages) &&
+      imageCount > maxImages
+    ) {
+      issues.push({
+        path: "reference_images",
+        message: `This template accepts at most ${maxImages} reference image(s).`,
+        code: "too_many_images",
+      });
+    }
+
+    if (issues.length > 0) {
+      throw new BadRequestException({
+        message: "Invalid reference media",
+        issues,
+      });
+    }
+  }
+
+  private get isDev(): boolean {
+    return process.env.NODE_ENV !== "production";
+  }
+
+  private devLog(message: string): void {
+    if (!this.isDev) return;
+    this.logger.debug(`[DEV] ${message}`);
+  }
+
+  private safeErrorMessage(error: unknown): string | undefined {
+    const raw = error instanceof Error ? error.message : String(error);
+    return sanitizeLogText(raw);
+  }
+
+  private failureDetailFor(
+    error: unknown,
+    diagnostic?: ProviderDiagnostic,
+  ): string | undefined {
+    const resolvedDiagnostic =
+      diagnostic ??
+      (isVideoProviderError(error) ? error.diagnostic : undefined);
+    const parts = [
+      this.safeErrorMessage(error),
+      formatProviderDiagnostic(resolvedDiagnostic),
+    ];
+    return parts.filter(Boolean).join(" ") || undefined;
+  }
+
+  private logProviderDiagnostic(
+    generationId: string,
+    diagnostic?: ProviderDiagnostic,
+  ): void {
+    const detail = formatProviderDiagnostic(diagnostic);
+    if (!detail) return;
+    this.logger.warn(`Provider diagnostic generation=${generationId} ${detail}`);
+  }
+
   private async failGeneration(
     generationId: string,
     code: GenerationFailureCode,
+    detail?: string,
   ) {
     const generation = await this.prisma.generation.findUnique({
       where: { id: generationId },
@@ -698,7 +960,9 @@ export class GenerationsService {
       { code },
     );
 
-    this.logger.warn(`Generation ${generationId} failed: ${code}`);
+    this.logger.warn(
+      `Generation ${generationId} failed: ${code}${detail ? ` detail=${detail}` : ""}`,
+    );
   }
 
   private async uploadVideoToR2(
@@ -707,9 +971,15 @@ export class GenerationsService {
     generationId: string,
     watermarked: boolean,
   ): Promise<string> {
-    // Download video from FAL URL
+    // Download video from the provider URL
     const response = await fetch(videoUrl);
     if (!response.ok) {
+      if (this.isDev) {
+        const body = await response.text().catch(() => "");
+        this.logger.warn(
+          `[DEV] Output video download failed generation=${generationId} status=${response.status} body=${sanitizeLogText(body) ?? "[empty]"}`,
+        );
+      }
       throw new Error(`Failed to download video from FAL: ${response.status}`);
     }
 
@@ -729,6 +999,13 @@ export class GenerationsService {
       uploadContentType = "video/mp4";
     }
 
+    const loggedContentType =
+      sanitizeLogText(uploadContentType) ?? "unknown";
+
+    this.devLog(
+      `R2 presign generation=${generationId} bytes=${uploadBytes.byteLength} contentType=${loggedContentType}`,
+    );
+
     // Presign upload to get a PUT URL
     const presigned = await this.storage.presign(
       {
@@ -740,21 +1017,40 @@ export class GenerationsService {
       userId,
     );
 
-    // Upload the video bytes to the presigned PUT URL
+    this.devLog(
+      `R2 PUT generation=${generationId} bytes=${uploadBytes.byteLength} contentType=${loggedContentType}`,
+    );
+
+    // Upload the video bytes to the presigned PUT URL. Never log this URL.
     const putResponse = await fetch(presigned.uploadUrl, {
       method: "PUT",
-      body: uploadBytes,
+      body: toArrayBufferBody(uploadBytes),
       headers: { "Content-Type": uploadContentType },
     });
 
     if (!putResponse.ok) {
+      if (this.isDev) {
+        const body = await putResponse.text().catch(() => "");
+        const responseType =
+          sanitizeLogText(putResponse.headers.get("content-type") ?? "") ??
+          "unknown";
+        this.logger.warn(
+          `[DEV] R2 PUT failed generation=${generationId} status=${putResponse.status} contentType=${responseType} bytes=${uploadBytes.byteLength} body=${sanitizeLogText(body, secretsFromUrl(presigned.uploadUrl)) ?? "[empty]"}`,
+        );
+      }
       throw new Error(`Failed to upload video to R2: ${putResponse.status}`);
     }
+
+    this.devLog(`R2 PUT ok generation=${generationId} status=${putResponse.status}`);
 
     // Complete the upload to create the Asset record
     const completed = await this.storage.complete(
       { key: presigned.key },
       userId,
+    );
+
+    this.devLog(
+      `R2 complete generation=${generationId} hasAssetId=${Boolean(completed.assetId)}`,
     );
 
     return completed.assetId;
@@ -774,7 +1070,11 @@ export class GenerationsService {
         this.logger.log(`Recovering stuck generation ${gen.id} (status: ${gen.status})`);
         if (gen.status === GenerationStatus.PROCESSING) {
           // Refund and mark as failed since we don't know if the provider is still processing
-          await this.failGeneration(gen.id, "GENERATION_FAILED");
+          await this.failGeneration(
+            gen.id,
+            "GENERATION_FAILED",
+            "recovered from stuck PROCESSING state",
+          );
         } else {
           void this.processGeneration(gen.id).catch(() => {});
         }

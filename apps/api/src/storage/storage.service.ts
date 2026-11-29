@@ -8,18 +8,31 @@ import { ConfigService } from "@nestjs/config";
 import { AssetKind } from "@prisma/client";
 import {
   DeleteObjectCommand,
+  GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import {
+  DEFAULT_REFERENCE_IMAGE_LIMITS,
+  referenceImageFormatFromMimeType,
+  resolveReferenceImageLimits,
+  type ReferenceImageLimits,
+} from "@repo/shared";
 import { randomUUID } from "node:crypto";
 import { extname } from "node:path";
 import { PrismaService } from "../prisma/prisma.service.js";
 import type {
   CompleteUploadDto,
   PresignUploadDto,
+  ReferenceImagePresignDto,
 } from "./storage.schemas.js";
+import { allowedContentTypes } from "./storage.schemas.js";
+import {
+  inspectImageBytes,
+  type InspectedImage,
+} from "./image-inspection.js";
 
 interface R2Config {
   accountId: string;
@@ -28,6 +41,8 @@ interface R2Config {
   bucket: string;
   publicBaseUrl: string;
 }
+
+const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
 
 function sanitizeFileName(fileName: string) {
   const extension = extname(fileName).toLowerCase().slice(0, 12);
@@ -103,8 +118,71 @@ export class StorageService {
     return this.publicUrl(this.getConfig(), key);
   }
 
+  storageKeyFromPublicUrl(url: string): string | null {
+    try {
+      const parsed = new URL(url);
+      const base = new URL(this.getConfig().publicBaseUrl);
+      if (parsed.origin !== base.origin) return null;
+
+      const basePath = base.pathname.replace(/\/+$/, "");
+      const prefix = basePath ? `${basePath}/` : "/";
+      if (!parsed.pathname.startsWith(prefix)) return null;
+
+      return parsed.pathname
+        .slice(prefix.length)
+        .split("/")
+        .map((segment) => decodeURIComponent(segment))
+        .join("/");
+    } catch {
+      return null;
+    }
+  }
+
   private assetKindForKey(key: string): AssetKind {
-    return key.startsWith("poster/") ? AssetKind.POSTER : AssetKind.PREVIEW;
+    if (key.startsWith("poster/")) return AssetKind.POSTER;
+    return AssetKind.PREVIEW;
+  }
+
+  private async referenceImageLimitsForModel(
+    modelId?: string,
+  ): Promise<ReferenceImageLimits> {
+    if (!modelId) return DEFAULT_REFERENCE_IMAGE_LIMITS;
+
+    const model = await this.prisma.model.findFirst({
+      where: {
+        OR: [{ id: modelId }, { modelId }],
+      },
+      select: { capabilities: true },
+    });
+    if (!model) {
+      throw new BadRequestException("Model is not available");
+    }
+
+    return resolveReferenceImageLimits(model.capabilities as {
+      referenceImageLimits?: ReferenceImageLimits | null;
+    });
+  }
+
+  async presignReferenceImage(input: ReferenceImagePresignDto, owner: string) {
+    const limits = await this.referenceImageLimitsForModel(input.modelId);
+    const format = referenceImageFormatFromMimeType(input.contentType);
+    if (!format || !limits.allowedFormats.includes(format)) {
+      throw new BadRequestException(
+        "Reference image must be a JPEG, PNG, WebP, or GIF file.",
+      );
+    }
+    if (
+      input.size !== undefined &&
+      input.size > limits.maxFileSizeBytes
+    ) {
+      throw new BadRequestException(
+        `Reference image must be smaller than ${Math.round(
+          limits.maxFileSizeBytes / 1_000_000,
+        )} MB.`,
+      );
+    }
+
+    return this.presign(input, owner);
   }
 
   async presign(input: PresignUploadDto, owner: string) {
@@ -121,7 +199,7 @@ export class StorageService {
       Bucket: config.bucket,
       Key: key,
       ContentType: input.contentType,
-      ...(input.size ? { ContentLength: input.size } : {}),
+      ...(input.size !== undefined ? { ContentLength: input.size } : {}),
     });
 
     const uploadUrl = await getSignedUrl(this.getClient(config), command, {
@@ -143,6 +221,41 @@ export class StorageService {
       publicUrl: this.publicUrl(config, key),
       expiresIn,
     };
+  }
+
+  private async readObjectBytes(
+    config: R2Config,
+    key: string,
+    maxBytes: number,
+  ): Promise<Uint8Array> {
+    const result = await this.getClient(config).send(
+      new GetObjectCommand({
+        Bucket: config.bucket,
+        Key: key,
+      }),
+    );
+    if (!result.Body) {
+      throw new BadRequestException("Uploaded image could not be read");
+    }
+
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for await (const chunk of result.Body as AsyncIterable<Uint8Array>) {
+      const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+      total += bytes.byteLength;
+      if (total > maxBytes) {
+        throw new BadRequestException("Uploaded image is too large");
+      }
+      chunks.push(bytes);
+    }
+
+    const combined = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      combined.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return combined;
   }
 
   async complete(input: CompleteUploadDto, owner: string) {
@@ -179,22 +292,71 @@ export class StorageService {
       throw new NotFoundException("Uploaded object was not found");
     }
 
+    if (
+      !contentType ||
+      !allowedContentTypes.includes(
+        contentType as (typeof allowedContentTypes)[number],
+      )
+    ) {
+      throw new BadRequestException("Uploaded file type is not supported");
+    }
+    if (size === null || size <= 0 || size > MAX_UPLOAD_BYTES) {
+      throw new BadRequestException("Uploaded file size is not supported");
+    }
+
+    let image: InspectedImage | undefined;
+    if (contentType.startsWith("image/")) {
+      const expectedFormat = referenceImageFormatFromMimeType(contentType);
+      if (!expectedFormat) {
+        throw new BadRequestException("Uploaded image type is not supported");
+      }
+
+      const maxBytes =
+        session.kind === "reference_image"
+          ? DEFAULT_REFERENCE_IMAGE_LIMITS.maxFileSizeBytes
+          : MAX_UPLOAD_BYTES;
+      if (size > maxBytes) {
+        throw new BadRequestException("Uploaded image is too large");
+      }
+
+      const bytes = await this.readObjectBytes(config, input.key, maxBytes);
+      image = await inspectImageBytes(bytes);
+      if (image.format !== expectedFormat) {
+        throw new BadRequestException(
+          "Uploaded file type does not match its contents",
+        );
+      }
+    }
+
     const existing = await this.prisma.asset.findFirst({
       where: { storageKey: input.key },
     });
+    if (existing && existing.owner !== owner) {
+      throw new NotFoundException("Asset was not found");
+    }
 
-    const asset =
-      existing ??
-      (await this.prisma.asset.create({
-        data: {
-          owner,
-          kind: this.assetKindForKey(input.key),
-          bucket: "PUBLIC",
-          storageKey: input.key,
-          mimeType: contentType ?? "application/octet-stream",
-          size: size ?? 0,
-        },
-      }));
+    const metadata = {
+      mimeType: contentType,
+      size,
+      width: image?.width ?? null,
+      height: image?.height ?? null,
+      format: image?.format ?? null,
+    };
+
+    const asset = existing
+      ? await this.prisma.asset.update({
+          where: { id: existing.id },
+          data: metadata,
+        })
+      : await this.prisma.asset.create({
+          data: {
+            owner,
+            kind: this.assetKindForKey(input.key),
+            bucket: "PUBLIC",
+            storageKey: input.key,
+            ...metadata,
+          },
+        });
 
     if (!session.completedAt) {
       await this.prisma.uploadSession.update({
@@ -209,6 +371,9 @@ export class StorageService {
       publicUrl: this.publicUrl(config, asset.storageKey),
       size,
       contentType,
+      width: metadata.width,
+      height: metadata.height,
+      format: metadata.format,
     };
   }
 

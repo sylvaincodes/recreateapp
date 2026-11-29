@@ -5,7 +5,7 @@ import {
   ForbiddenException,
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service.js";
-import { CreditTransactionType } from "@prisma/client";
+import { CreditTransactionType, Prisma } from "@prisma/client";
 
 
 @Injectable()
@@ -79,51 +79,85 @@ export class CreditsService {
     });
   }
 
-  async refundCredits({
-    userId,
-    amount,
-    generationId,
-    reason,
-  }: {
-    userId: string;
-    amount: number;
-    generationId: string;
-    reason: string;
-  }): Promise<{ balance: number; refunded: number }> {
+  async refundCredits(
+    {
+      userId,
+      amount,
+      generationId,
+      reason,
+    }: {
+      userId: string;
+      amount: number;
+      generationId: string;
+      reason: string;
+    },
+    tx?: Prisma.TransactionClient,
+  ): Promise<{ balance: number; refunded: number }> {
     if (amount <= 0) {
       throw new Error("Refund amount must be positive");
     }
 
-    return this.prisma.$transaction(async (tx) => {
-      const profile = await tx.profile.findUnique({
-        where: { id: userId },
+    if (tx) {
+      return this.refundCreditsWithClient(tx, {
+        userId,
+        amount,
+        generationId,
+        reason,
       });
+    }
 
-      if (!profile) {
-        throw new NotFoundException(`Profile ${userId} not found`);
-      }
+    return this.prisma.$transaction((client) =>
+      this.refundCreditsWithClient(client, {
+        userId,
+        amount,
+        generationId,
+        reason,
+      }),
+    );
+  }
 
-      const newBalance = profile.credits + amount;
-
-      await tx.profile.update({
-        where: { id: userId },
-        data: { credits: newBalance },
-      });
-
-      await tx.creditTransaction.create({
-        data: {
-          userId,
-          type: CreditTransactionType.REFUND,
-          amount,
-          balanceAfter: newBalance,
-          referenceType: "Generation",
-          referenceId: generationId,
-          reason,
-        },
-      });
-
-      return { balance: newBalance, refunded: amount };
+  private async refundCreditsWithClient(
+    tx: Prisma.TransactionClient,
+    {
+      userId,
+      amount,
+      generationId,
+      reason,
+    }: {
+      userId: string;
+      amount: number;
+      generationId: string;
+      reason: string;
+    },
+  ): Promise<{ balance: number; refunded: number }> {
+    const profile = await tx.profile.findUnique({
+      where: { id: userId },
     });
+
+    if (!profile) {
+      throw new NotFoundException(`Profile ${userId} not found`);
+    }
+
+    const newBalance = profile.credits + amount;
+
+    await tx.profile.update({
+      where: { id: userId },
+      data: { credits: newBalance },
+    });
+
+    await tx.creditTransaction.create({
+      data: {
+        userId,
+        type: CreditTransactionType.REFUND,
+        amount,
+        balanceAfter: newBalance,
+        referenceType: "Generation",
+        referenceId: generationId,
+        reason,
+      },
+    });
+
+    return { balance: newBalance, refunded: amount };
   }
 
   async finalizeCredits({

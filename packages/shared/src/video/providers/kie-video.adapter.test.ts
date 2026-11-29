@@ -1,14 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { KieVideoAdapter } from "./kie-video.adapter.js";
+import type { VideoProviderError } from "./provider-error.js";
 import type { SubmitVideoInput } from "./types.js";
 
 const fetchMock = vi.hoisted(() => vi.fn());
 vi.stubGlobal("fetch", fetchMock);
 
 function kieResponse(body: unknown, status = 200): Response {
+  const text = JSON.stringify(body);
   return {
     ok: status >= 200 && status < 300,
     status,
+    text: async () => text,
     json: async () => body,
   } as Response;
 }
@@ -87,6 +90,63 @@ describe("KieVideoAdapter", () => {
     });
   });
 
+  it("rejects non-fetchable reference images before calling KIE", async () => {
+    const invalidInput: SubmitVideoInput = {
+      ...input,
+      inputValues: {
+        ...input.inputValues,
+        hero: "data:image/png;base64,AAAA",
+      },
+    };
+
+    await expect(adapter().submit(invalidInput)).rejects.toMatchObject({
+      code: "PROVIDER_JOB_FAILED",
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("records sanitized KIE error diagnostics for internal logging", async () => {
+    fetchMock.mockResolvedValue(
+      kieResponse({
+        code: 422,
+        msg: "Invalid reference_image_urls for data:image/png;base64,AAAA at https://user.example.com/hero.jpg",
+      }),
+    );
+
+    let caught: VideoProviderError | undefined;
+    try {
+      await adapter().submit(input);
+    } catch (error) {
+      caught = error as VideoProviderError;
+    }
+
+    expect(caught?.code).toBe("PROVIDER_JOB_FAILED");
+    expect(caught?.message).not.toContain("data:image");
+    expect(caught?.diagnostic?.code).toBe(422);
+    expect(caught?.diagnostic?.message).toContain("[redacted-data]");
+    expect(caught?.diagnostic?.message).toContain("[redacted-url]");
+    expect(caught?.diagnostic?.message).not.toContain("AAAA");
+    expect(caught?.diagnostic?.fields).toEqual(
+      expect.arrayContaining(["code", "msg"]),
+    );
+  });
+
+  it("diagnoses a createTask response without a taskId", async () => {
+    fetchMock.mockResolvedValue(
+      kieResponse({ code: 200, data: { state: "waiting" } }),
+    );
+
+    const result = await adapter().submit(input);
+
+    expect(result.ambiguous).toBe(true);
+    expect(result.errorCode).toBe("PROVIDER_JOB_FAILED");
+    expect(result.diagnostic?.code).toBe(200);
+    expect(result.diagnostic?.message).toContain("Missing taskId");
+    expect(result.diagnostic?.fields).toEqual(
+      expect.arrayContaining(["code", "data", "data.state"]),
+    );
+  });
+
   it("maps a successful task to COMPLETED with the first result URL", async () => {
     fetchMock.mockResolvedValue(
       kieResponse({
@@ -132,6 +192,8 @@ describe("KieVideoAdapter", () => {
     expect(result.status).toBe("FAILED");
     expect(result.error).toBe("Video provider job failed.");
     expect(result.error).not.toContain("kie_key_secret");
+    expect(result.diagnostic?.failCode).toBe("500");
+    expect(result.diagnostic?.message).not.toContain("kie_key_secret");
   });
 
   it("maps KIE error codes to typed provider errors", async () => {

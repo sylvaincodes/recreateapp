@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
-import { ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, Logger, ServiceUnavailableException } from "@nestjs/common";
 import { GenerationsService } from "./generations.service.js";
 import { GenerationStatus } from "@prisma/client";
 import { PROVIDER_UNAVAILABLE_MESSAGE } from "@repo/shared";
@@ -30,11 +30,17 @@ vi.mock("@repo/shared/video", async (importOriginal) => {
 const mockPrisma = {
   template: { findUnique: vi.fn() },
   generation: { findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
-  asset: { findUnique: vi.fn() },
+  asset: { findUnique: vi.fn(), findFirst: vi.fn() },
 } as unknown as PrismaService;
 
 const mockCredits = { reserveCredits: vi.fn(), refundCredits: vi.fn() } as unknown as CreditsService;
-const mockStorage = { presign: vi.fn(), complete: vi.fn(), publicUrlForKey: vi.fn() } as unknown as StorageService;
+const mockStorage = {
+  presign: vi.fn(),
+  presignReferenceImage: vi.fn(),
+  complete: vi.fn(),
+  publicUrlForKey: vi.fn(),
+  storageKeyFromPublicUrl: vi.fn(),
+} as unknown as StorageService;
 const mockAuditLogs = { log: vi.fn() } as unknown as AuditLogsService;
 const mockModels = { getById: vi.fn() } as unknown as ModelsService;
 const mockPricingSettings = { getCurrent: vi.fn() } as unknown as PricingSettingsService;
@@ -146,6 +152,20 @@ beforeEach(() => {
   mockPricingSettings.getCurrent.mockResolvedValue(null);
   mockMarkupOverrides.getForModel.mockResolvedValue(null);
   mockAuditLogs.log.mockResolvedValue(undefined);
+  (mockStorage as any).storageKeyFromPublicUrl.mockImplementation(
+    (url: unknown) =>
+      typeof url === "string" && url.startsWith("https://uploads.example.com/")
+        ? url.slice("https://uploads.example.com/".length)
+        : null,
+  );
+  (mockPrisma.asset as any).findFirst.mockResolvedValue({
+    mimeType: "image/png",
+    size: 1000,
+    width: 600,
+    height: 400,
+    format: "png",
+    moderationStatus: "PENDING",
+  });
 });
 
 describe("GenerationsService watermark eligibility", () => {
@@ -204,6 +224,116 @@ describe("GenerationsService watermark eligibility", () => {
   });
 });
 
+describe("GenerationsService reference media validation", () => {
+  const imageTemplate = {
+    ...template,
+    publishedVersion: {
+      ...template.publishedVersion,
+      promptTemplate: "Recreate @hero",
+      inputs: [
+        {
+          key: "hero",
+          type: "IMAGE",
+          mapsTo: "REFERENCE_IMAGE",
+          required: true,
+        },
+      ],
+    },
+  };
+
+  const imageModel = {
+    ...model,
+    capabilities: {
+      maxReferenceImages: 1,
+      referenceSyntax: { token: "@Image {n}", startIndex: 1 },
+    },
+  };
+
+  beforeEach(() => {
+    mockPrisma.template.findUnique.mockResolvedValue(imageTemplate);
+    mockModels.getById.mockResolvedValue(imageModel);
+  });
+
+  it("rejects URLs outside our storage before reserving credits", async () => {
+    const service = makeService();
+
+    await expect(
+      service.createGeneration({
+        userId: "user-1",
+        templateId: "template-1",
+        inputValues: { hero: "data:image/png;base64,AAAA" },
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(mockReservations.reserve).not.toHaveBeenCalled();
+    expect(mockCredits.reserveCredits).not.toHaveBeenCalled();
+    expect(mockPrisma.generation.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects an uploaded image below the model limits before reserving credits", async () => {
+    (mockPrisma.asset as any).findFirst.mockResolvedValue({
+      mimeType: "image/png",
+      size: 1000,
+      width: 202,
+      height: 264,
+      format: "png",
+      moderationStatus: "PENDING",
+    });
+    const service = makeService();
+
+    await expect(
+      service.createGeneration({
+        userId: "user-1",
+        templateId: "template-1",
+        inputValues: { hero: "https://uploads.example.com/hero.png" },
+        role: "ADMIN",
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(mockReservations.reserve).not.toHaveBeenCalled();
+    expect(mockCredits.reserveCredits).not.toHaveBeenCalled();
+    expect(mockPrisma.generation.create).not.toHaveBeenCalled();
+  });
+
+  it("accepts uploaded assets from our storage", async () => {
+    const service = makeService();
+
+    await service.createGeneration({
+      userId: "user-1",
+      templateId: "template-1",
+      inputValues: { hero: "https://uploads.example.com/hero.png" },
+    });
+
+    expect(mockPrisma.generation.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          inputValuesJson: { hero: "https://uploads.example.com/hero.png" },
+        }),
+      }),
+    );
+  });
+
+  it("accepts an asset owned by the auth user id", async () => {
+    const service = makeService();
+
+    await service.createGeneration({
+      userId: "profile-1",
+      authUserId: "auth-1",
+      templateId: "template-1",
+      inputValues: { hero: "https://uploads.example.com/hero.png" },
+    });
+
+    expect(mockPrisma.asset.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          storageKey: "hero.png",
+          owner: { in: ["profile-1", "auth-1"] },
+        },
+      }),
+    );
+  });
+});
+
 describe("GenerationsService response sanitization", () => {
   it("strips internal output URL from inputValuesJson", () => {
     const service = makeService();
@@ -233,7 +363,7 @@ describe("GenerationsService uploadVideoToR2", () => {
     });
     mockStorage.presign.mockResolvedValue({
       key: "output/2026/11/abc-generation-1.mp4",
-      uploadUrl: "http://r2/upload",
+      uploadUrl: "http://r2/upload?signature=secret123",
     });
     mockStorage.complete.mockResolvedValue({ assetId: "asset-1" });
   });
@@ -270,6 +400,61 @@ describe("GenerationsService uploadVideoToR2", () => {
       expect.objectContaining({ size: 0 }),
       "user-1",
     );
+  });
+
+  it("sends exact watermarked bytes as an ArrayBuffer in the PUT body", async () => {
+    const service = makeService();
+    await (service as any).uploadVideoToR2(
+      "user-1",
+      "http://fal.example.com/video.mp4",
+      "generation-1",
+      true,
+    );
+
+    const [, putInit] = (globalThis.fetch as any).mock.calls[1] as [
+      string,
+      RequestInit,
+    ];
+    expect(putInit.method).toBe("PUT");
+    expect(putInit.body).toBeInstanceOf(ArrayBuffer);
+    expect(Array.from(new Uint8Array(putInit.body as ArrayBuffer))).toEqual([
+      104, 105,
+    ]);
+  });
+
+  it("logs sanitized PUT failures without the signed URL", async () => {
+    const warn = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    const fetchMock = globalThis.fetch as any;
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: { get: () => "video/mp4" },
+      arrayBuffer: vi.fn().mockResolvedValue(new ArrayBuffer(2)),
+      text: vi.fn().mockResolvedValue(""),
+    } as any);
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      headers: { get: () => "text/plain" },
+      text: vi.fn().mockResolvedValue("denied signature=secret123"),
+    } as any);
+
+    const service = makeService();
+    await expect(
+      (service as any).uploadVideoToR2(
+        "user-1",
+        "http://fal.example.com/video.mp4",
+        "generation-1",
+        false,
+      ),
+    ).rejects.toThrow("Failed to upload video to R2: 503");
+
+    const logs = warn.mock.calls.flat().join(" ");
+    expect(logs).toContain("R2 PUT failed generation=generation-1 status=503");
+    expect(logs).toContain("[redacted]");
+    expect(logs).not.toContain("secret123");
+    expect(logs).not.toContain("http://r2/upload");
+    warn.mockRestore();
   });
 });
 
@@ -340,6 +525,40 @@ describe("GenerationsService provider selection", () => {
       undefined,
       { code: "PROVIDER_TIMEOUT" },
     );
+  });
+
+  it("includes sanitized submit diagnostics in the final failure log", async () => {
+    const warn = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    mockPrisma.generation.findUnique.mockResolvedValue(queuedGeneration());
+    const failingAdapter = {
+      key: "FAL",
+      submit: vi.fn().mockRejectedValue(
+        new VideoProviderError(
+          "PROVIDER_JOB_FAILED",
+          undefined,
+          "FAL",
+          {
+            code: 422,
+            message: "invalid input [redacted-data] [redacted-url]",
+            fields: ["code", "msg", "data"],
+          },
+        ),
+      ),
+      poll: vi.fn(),
+      getResult: vi.fn(),
+    } as any;
+    const service = makeService(createVideoProviderRegistry([failingAdapter]));
+
+    await (service as any).processGeneration("generation-1");
+
+    const logs = warn.mock.calls.flat().join(" ");
+    expect(logs).toContain("Generation generation-1 failed: PROVIDER_JOB_FAILED detail=");
+    expect(logs).toContain("code=422");
+    expect(logs).toContain("fields=code,msg,data");
+    expect(logs).toContain("[redacted-data]");
+    expect(logs).not.toContain("data:image");
+    expect(logs).not.toContain("https://");
+    warn.mockRestore();
   });
 });
 

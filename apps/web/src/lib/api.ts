@@ -50,6 +50,7 @@ const API_BASE = configuredApiUrl
   ? configuredApiUrl.replace(/\/+$/, "")
   : `${configuredApiUrl.replace(/\/+$/, "")}/api/v1`
 const REQUEST_TIMEOUT_MS = 15_000
+const GENERATION_REQUEST_TIMEOUT_MS = 60_000
 
 export interface Me {
   id: string
@@ -66,6 +67,7 @@ export interface UploadPresignRequest {
   fileName: string
   contentType: string
   kind: string
+  modelId?: string
   size?: number
 }
 
@@ -160,11 +162,12 @@ async function toApiError(res: Response): Promise<ApiError> {
 async function fetchWithTimeout(
   input: string,
   init: RequestInit = {},
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
 ): Promise<Response> {
   try {
     return await fetch(input, {
       ...init,
-      signal: init.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: init.signal ?? AbortSignal.timeout(timeoutMs),
     })
   } catch (error) {
     const name = (error as { name?: string } | null)?.name
@@ -178,17 +181,22 @@ async function fetchWithTimeout(
 export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {},
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
   const token = await getToken()
 
-  const res = await fetchWithTimeout(`${API_BASE}${endpoint}`, {
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options.headers,
+  const res = await fetchWithTimeout(
+    `${API_BASE}${endpoint}`,
+    {
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...options.headers,
+      },
+      ...options,
     },
-    ...options,
-  })
+    timeoutMs,
+  )
 
   if (!res.ok) {
     throw await toApiError(res)
@@ -217,31 +225,40 @@ export async function getCachedToken(): Promise<string | null> {
 export async function apiRequestWithCache<T>(
   endpoint: string,
   options: RequestInit = {},
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
 ): Promise<T> {
   const token = await getCachedToken()
 
-  const res = await fetchWithTimeout(`${API_BASE}${endpoint}`, {
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options.headers,
+  const res = await fetchWithTimeout(
+    `${API_BASE}${endpoint}`,
+    {
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...options.headers,
+      },
+      ...options,
     },
-    ...options,
-  })
+    timeoutMs,
+  )
 
   if (res.status === 401) {
     // Token may have expired; fetch a fresh one and retry once
     const freshToken = await getToken()
     cachedToken = freshToken
     if (freshToken) {
-      const res2 = await fetchWithTimeout(`${API_BASE}${endpoint}`, {
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${freshToken}`,
-          ...options.headers,
+      const res2 = await fetchWithTimeout(
+        `${API_BASE}${endpoint}`,
+        {
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${freshToken}`,
+            ...options.headers,
+          },
+          ...options,
         },
-        ...options,
-      })
+        timeoutMs,
+      )
       if (!res2.ok) {
         throw await toApiError(res2)
       }
@@ -514,10 +531,14 @@ export const api = {
   },
   generations: {
     create: (data: GenerateVideoRequestDto) =>
-      apiRequestWithCache<AdminGeneration>("/generations", {
-        method: "POST",
-        body: JSON.stringify(data),
-      }),
+      apiRequestWithCache<AdminGeneration>(
+        "/generations",
+        {
+          method: "POST",
+          body: JSON.stringify(data),
+        },
+        GENERATION_REQUEST_TIMEOUT_MS,
+      ),
     getAll: (params?: PaginationParams) =>
       apiRequestWithCache<PaginatedResponse<AdminGeneration>>(
         withQuery("/generations", params),
@@ -533,9 +554,10 @@ export const api = {
         method: "POST",
         body: JSON.stringify(data),
       }),
-    complete: (id: string) =>
-      apiRequestWithCache<CompleteUploadResult>(`/uploads/${id}/complete`, {
+    complete: (key: string) =>
+      apiRequestWithCache<CompleteUploadResult>("/uploads/complete", {
         method: "POST",
+        body: JSON.stringify({ key } satisfies UploadCompleteInput),
       }),
   },
   credits: {

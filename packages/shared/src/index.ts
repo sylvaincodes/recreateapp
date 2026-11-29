@@ -1,12 +1,17 @@
 import { z } from 'zod';
 import type { ReferenceSyntax, } from './placeholders.js';
 import { placeholderKeySchema } from './placeholders.js';
+import {
+  referenceImageLimitsSchema,
+  type ReferenceImageLimits,
+} from './reference-images.js';
 import { slugSchema } from './slug.js';
 import { providerKeySchema, type ProviderKey } from './video/providers/provider-key.js';
 
 export * from './placeholders.js';
 export * from './pricing.js';
 export * from './provider-settings.js';
+export * from './reference-images.js';
 export * from './slug.js';
 export {
   providerKeySchema,
@@ -96,11 +101,26 @@ export type PublishTemplateInput = z.infer<typeof publishTemplateSchema>;
 // Model preset schemas
 // ============================================================================
 
+const modelCapabilitiesSchema = z.record(z.any()).superRefine((value, ctx) => {
+  const limits = value.referenceImageLimits;
+  if (limits === undefined || limits === null) return;
+
+  const parsed = referenceImageLimitsSchema.safeParse(limits);
+  if (parsed.success) return;
+
+  for (const issue of parsed.error.issues) {
+    ctx.addIssue({
+      ...issue,
+      path: ['referenceImageLimits', ...issue.path],
+    });
+  }
+});
+
 export const createModelSchema = z.object({
   providerKey: providerKeySchema,
   modelId: z.string().min(1, "Model ID is required"),
   displayName: z.string().min(1, "Display name is required"),
-  capabilities: z.record(z.any()).optional(),
+  capabilities: modelCapabilitiesSchema.optional(),
   isActive: z.boolean().default(true),
 });
 
@@ -224,6 +244,7 @@ export type UpdateCreditTierInput = z.infer<typeof updateCreditTierSchema>;
 export const uploadKindSchema = z.enum([
   "source_video",
   "preview_video",
+  "reference_image",
   "poster",
   "output",
 ]);
@@ -236,13 +257,14 @@ export const allowedUploadContentTypes = [
   "image/jpeg",
   "image/png",
   "image/webp",
-  "image/avif",
+  "image/gif",
 ] as const;
 
 export const uploadPresignSchema = z.object({
   fileName: z.string().trim().min(1).max(255),
   contentType: z.enum(allowedUploadContentTypes),
   kind: uploadKindSchema,
+  modelId: z.string().trim().min(1).max(255).optional(),
   size: z
     .number()
     .int()
@@ -271,6 +293,9 @@ export interface UploadCompleteResult {
   publicUrl: string;
   size: number | null;
   contentType: string | null;
+  width: number | null;
+  height: number | null;
+  format: string | null;
 }
 
 // ============================================================================
@@ -484,6 +509,7 @@ export interface ModelCapabilities {
   referenceImagesField?: string | null;
   referenceImagesIsArray?: boolean;
   maxReferenceImages?: number;
+  referenceImageLimits?: ReferenceImageLimits | null;
   referenceSyntax?: ReferenceSyntax | null;
   extraParams?: Record<string, any> | null;
   docsUrl?: string | null;
@@ -670,6 +696,7 @@ export interface AdminTemplateVersion {
   posterAssetId?: string | null;
   providerKey?: ProviderKey;
   modelId: string;
+  capabilities?: ModelCapabilities | null;
   mode?: TemplateMode;
   sourceVideoUrl?: string | null;
   previewVideoUrl?: string | null;

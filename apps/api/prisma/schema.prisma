@@ -417,6 +417,9 @@ model Asset {
   storageKey    String
   mimeType      String
   size          Int
+  width         Int?
+  height        Int?
+  format        String?
   moderationStatus AssetModerationStatus @default(PENDING)
   createdAt     DateTime @default(now())
   generations   Generation[]

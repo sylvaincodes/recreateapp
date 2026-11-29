@@ -1,6 +1,7 @@
 import { Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { compilePrompt, type ModelCapabilities } from "@repo/shared";
 import type {
+  ProviderDiagnostic,
   ProviderKey,
   VideoProviderRegistry,
 } from "@repo/shared/video";
@@ -10,6 +11,7 @@ export interface SubmitResult {
   requestId: string | null;
   ambiguous: boolean;
   errorCode?: string;
+  diagnostic?: ProviderDiagnostic;
 }
 
 export interface PollResult {
@@ -17,6 +19,7 @@ export interface PollResult {
   outputUrl?: string | null;
   error?: string | null;
   costMicros?: number | null;
+  diagnostic?: ProviderDiagnostic;
 }
 
 export interface FinalizeResult {
@@ -73,6 +76,7 @@ export class ProvidersService {
       requestId: result.requestId ?? null,
       ambiguous: result.ambiguous,
       errorCode: result.errorCode,
+      diagnostic: result.diagnostic,
     };
   }
 
@@ -93,6 +97,7 @@ export class ProvidersService {
       outputUrl: result.outputUrl ?? null,
       error: result.error ?? null,
       costMicros: result.costMicros ?? null,
+      diagnostic: result.diagnostic,
     };
   }
 

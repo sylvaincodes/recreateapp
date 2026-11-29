@@ -1,5 +1,5 @@
 import type { ModelCapabilities } from "../../index.js";
-import type { ProviderErrorCode } from "./provider-error.js";
+import type { ProviderDiagnostic, ProviderErrorCode } from "./provider-error.js";
 import type { ProviderKey } from "./provider-key.js";
 
 export interface VideoTemplateInput {
@@ -39,6 +39,7 @@ export interface VideoSubmitResult {
   requestId: string | null;
   ambiguous: boolean;
   errorCode?: ProviderErrorCode;
+  diagnostic?: ProviderDiagnostic;
 }
 
 export interface VideoPollResult {
@@ -47,6 +48,7 @@ export interface VideoPollResult {
   error?: string | null;
   costMicros?: number | null;
   raw?: unknown;
+  diagnostic?: ProviderDiagnostic;
 }
 
 export interface VideoResult {

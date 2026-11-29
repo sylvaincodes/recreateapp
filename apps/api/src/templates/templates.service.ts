@@ -1008,6 +1008,9 @@ export class TemplatesService {
         ? this.publicUrlForKey(version.previewAsset.storageKey)
         : null,
       modelId: version.modelId,
+      providerKey: version.model?.providerKey,
+      capabilities: version.model?.capabilities ?? null,
+      mode: version.model?.capabilities?.mode,
       aspectRatio: version.aspectRatio,
       durationSeconds: version.durationSec,
       durationSec: version.durationSec,

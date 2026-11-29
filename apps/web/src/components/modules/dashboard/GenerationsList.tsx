@@ -1,10 +1,14 @@
 "use client"
 
 import Link from "next/link"
+import { useState } from "react"
 import type { AdminGeneration, GenerationSummary } from "@repo/shared"
-import { Clapperboard, Download, Film } from "lucide-react"
+import { Clapperboard, Download, Film, Info, Play } from "lucide-react"
+import { downloadVideo, videoFileName } from "@/lib/download-video"
 import { EmptyState } from "./EmptyState"
 import { GenerationStatusBadge } from "./StatusBadge"
+import { GenerationVideoModal } from "./GenerationVideoModal"
+import { IconActionButton } from "./IconActionButton"
 import { formatDate, isActiveGeneration } from "./utils"
 
 type Filter = "ALL" | "ACTIVE" | "COMPLETED" | "FAILED"
@@ -35,6 +39,9 @@ export function GenerationsList({
   filter: Filter
   onFilterChange: (filter: Filter) => void
 }) {
+  const [selected, setSelected] = useState<AdminGeneration | null>(null)
+  const [modalMode, setModalMode] = useState<"player" | "details">("details")
+
   const total = summary?.total ?? generations.length
   const completed =
     summary?.completed ??
@@ -160,12 +167,13 @@ export function GenerationsList({
         />
       ) : (
         <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-          <div className="hidden grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,0.7fr))] gap-4 border-b border-line bg-surface-2/50 px-6 py-3 font-mono text-[10px] uppercase tracking-wider text-faint md:grid">
+          <div className="hidden grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,0.7fr))_auto] gap-4 border-b border-line bg-surface-2/50 px-6 py-3 font-mono text-[10px] uppercase tracking-wider text-faint md:grid">
             <span>Video</span>
             <span>Status</span>
             <span>Model</span>
             <span>Credits</span>
             <span>Created</span>
+            <span>Actions</span>
           </div>
 
           <div className="divide-y divide-line">
@@ -176,12 +184,12 @@ export function GenerationsList({
               return (
                 <div
                   key={generation.id}
-                  className="flex flex-col gap-3 px-5 py-4 transition-colors hover:bg-surface-2/40 md:grid md:grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,0.7fr))] md:items-center md:gap-4 md:px-6"
+                  className="flex flex-col gap-3 px-5 py-4 transition-colors hover:bg-surface-2/40 md:grid md:grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,0.7fr))_auto] md:items-center md:gap-4 md:px-6"
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-base-soft">
                       {isCompleted ? (
-                        <Download className="h-4 w-4 text-accent" />
+                        <Play className="h-4 w-4 text-accent" />
                       ) : (
                         <Film className="h-4 w-4 text-muted" />
                       )}
@@ -214,12 +222,55 @@ export function GenerationsList({
                   <div className="text-xs text-muted">
                     {formatDate(generation.createdAt)}
                   </div>
+
+                  <div className="flex items-center gap-1.5 md:justify-end">
+                    <IconActionButton
+                      label="Play video"
+                      icon={<Play className="h-4 w-4 fill-current" />}
+                      disabled={!isCompleted || !generation.outputUrl}
+                      tooltipAlign="right"
+                      onClick={() => {
+                        setModalMode("player")
+                        setSelected(generation)
+                      }}
+                    />
+                    <IconActionButton
+                      label="View details"
+                      icon={<Info className="h-4 w-4" />}
+                      tooltipAlign="right"
+                      onClick={() => {
+                        setModalMode("details")
+                        setSelected(generation)
+                      }}
+                    />
+                    <IconActionButton
+                      label="Download video"
+                      icon={<Download className="h-4 w-4" />}
+                      disabled={!isCompleted || !generation.outputUrl}
+                      tooltipAlign="right"
+                      onClick={() => {
+                        if (generation.outputUrl) {
+                          void downloadVideo(
+                            generation.outputUrl,
+                            videoFileName(generation),
+                          )
+                        }
+                      }}
+                    />
+                  </div>
                 </div>
               )
             })}
           </div>
         </div>
       )}
+
+      <GenerationVideoModal
+        generation={selected}
+        open={selected !== null}
+        onClose={() => setSelected(null)}
+        initialMode={modalMode}
+      />
     </div>
   )
 }

@@ -27,6 +27,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=deps /app/node_modules ./node_modules
+RUN node -e "require('sharp')"
 COPY --from=deps /app/apps/api/dist ./apps/api/dist
 COPY --from=deps /app/apps/api/prisma ./apps/api/prisma
 COPY --from=deps /app/apps/api/assets ./apps/api/assets
