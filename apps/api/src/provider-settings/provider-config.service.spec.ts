@@ -133,6 +133,43 @@ describe("ProviderConfigService", () => {
     );
   });
 
+  it("returns only enabled providers and active prices for the picker catalog", async () => {
+    const prisma = {
+      providerConfig: {
+        findMany: vi.fn().mockResolvedValue([
+          { provider: "FAL" },
+        ]),
+      },
+      modelPrice: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            modelId: "model-1",
+            pricingType: "PER_SECOND",
+            pricePerUnitMicros: 400,
+            audio: true,
+            resolution: null,
+            effectiveTo: null,
+          },
+        ]),
+      },
+    } as unknown as PrismaService;
+    const service = new ProviderConfigService(
+      prisma,
+      {} as ProviderSpendReservationsService,
+      {} as AuditLogsService,
+    );
+
+    await expect(service.getCatalog()).resolves.toEqual({
+      enabledProviders: ["FAL"],
+      prices: [
+        expect.objectContaining({
+          modelId: "model-1",
+          pricePerUnitMicros: 400,
+        }),
+      ],
+    });
+  });
+
   it("lists providers with today's spend", async () => {
     const harness = createHarness(makeConfig());
     vi.mocked(harness.reservations.getSpendForProvider).mockResolvedValue(42);

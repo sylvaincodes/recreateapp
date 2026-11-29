@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { hasPermission, type Role } from "@repo/shared";
 import { PERMISSIONS_KEY } from "../auth/permissions.decorator.js";
 import type { ProviderConfigService } from "./provider-config.service.js";
+import { ProviderCatalogController } from "./provider-catalog.controller.js";
 import { ProviderSettingsController } from "./provider-settings.controller.js";
 
 describe("ProviderSettingsController permissions", () => {
@@ -33,6 +34,17 @@ describe("ProviderSettingsController permissions", () => {
     expect(roles.filter((role) => hasPermission(role, "providers:manage"))).toEqual([
       "ADMIN",
     ]);
+  });
+
+  it("exposes the read-only catalog to models:read holders", () => {
+    expect(
+      Reflect.getMetadata(
+        PERMISSIONS_KEY,
+        ProviderCatalogController.prototype.getCatalog,
+      ),
+    ).toEqual(["models:read"]);
+    expect(hasPermission("TEMPLATE_EDITOR", "models:read")).toBe(true);
+    expect(hasPermission("TEMPLATE_EDITOR", "providers:manage")).toBe(false);
   });
 
   it("passes the authenticated profile id as the audit actor", async () => {

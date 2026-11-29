@@ -2,6 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import { ProviderKey } from "@prisma/client";
 import {
   PROVIDER_UNAVAILABLE_MESSAGE,
+  type ProviderCatalogResponse,
   type ProviderConfigResponse,
   type ProviderConfigUpdateInput,
 } from "@repo/shared";
@@ -43,6 +44,45 @@ export class ProviderConfigService {
         ),
       })),
     );
+  }
+
+  /**
+   * Read-only catalogue used by the template model picker. Guarded by
+   * `models:read` so template editors can see availability without being able
+   * to change provider settings.
+   */
+  async getCatalog(): Promise<ProviderCatalogResponse> {
+    const [configs, prices] = await Promise.all([
+      this.prisma.providerConfig.findMany({
+        where: { enabled: true },
+        select: { provider: true },
+      }),
+      this.prisma.modelPrice.findMany({
+        where: {
+          OR: [{ effectiveTo: null }, { effectiveTo: { gt: new Date() } }],
+        },
+        select: {
+          modelId: true,
+          pricingType: true,
+          pricePerUnitMicros: true,
+          audio: true,
+          resolution: true,
+          effectiveTo: true,
+        },
+      }),
+    ]);
+
+    return {
+      enabledProviders: configs.map((config) => config.provider),
+      prices: prices.map((price) => ({
+        modelId: price.modelId,
+        pricingType: price.pricingType,
+        pricePerUnitMicros: price.pricePerUnitMicros,
+        audio: price.audio,
+        resolution: price.resolution,
+        effectiveTo: price.effectiveTo,
+      })),
+    };
   }
 
   async assertAvailable(provider: ProviderKey): Promise<void> {
