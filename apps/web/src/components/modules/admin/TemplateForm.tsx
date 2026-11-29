@@ -1,41 +1,8 @@
 "use client"
 
-import {
-  useEffect,
-  useReducer,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react"
-import Link from "next/link"
-import { useRouter } from "next/navigation"
-import { useForm, useWatch, type FieldErrors } from "react-hook-form"
-import { zodResolver } from "@hookform/resolvers/zod"
-import {
-  buildModelPickerItems,
-  compilePrompt,
-  createTemplateSchema,
-  extractPlaceholders,
-  groupModelPickerItems,
-  normalizeSlug,
-  providerLabel,
-  type ModelPickerItem,
-} from "@repo/shared"
-import type {
-  AdminSession,
-  AdminTemplate,
-  AdminTemplateVersion,
-  Category,
-  CreateTemplateInput,
-  ModelCapabilities,
-  ProviderCatalogResponse,
-  ProviderModel,
-  TemplateMode,
-} from "@repo/shared"
-import { z } from "zod"
 import { BusyOverlay } from "@/components/ui"
-import { ApiError, api } from "@/lib/api"
 import { uploadAdminAsset } from "@/lib/admin-upload"
+import { api, ApiError } from "@/lib/api"
 import {
   fieldPathForServerIssue,
   flattenFieldErrors,
@@ -50,6 +17,39 @@ import {
   isAnyUploadBusy,
   uploadReducer,
 } from "@/lib/upload-state"
+import { zodResolver } from "@hookform/resolvers/zod"
+import type {
+  AdminSession,
+  AdminTemplate,
+  AdminTemplateVersion,
+  Category,
+  CreateTemplateInput,
+  ModelCapabilities,
+  ProviderCatalogResponse,
+  ProviderModel,
+  TemplateMode,
+} from "@repo/shared"
+import {
+  buildModelPickerItems,
+  compilePrompt,
+  createTemplateSchema,
+  extractPlaceholders,
+  groupModelPickerItems,
+  normalizeSlug,
+  providerLabel,
+  type ModelPickerItem,
+} from "@repo/shared"
+import Link from "next/link"
+import { useRouter } from "next/navigation"
+import {
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
+import { useForm, useWatch, type FieldErrors } from "react-hook-form"
+import { z } from "zod"
 
 type FormData = z.input<typeof createTemplateSchema>
 type FormInput = NonNullable<FormData["inputs"]>[number]
@@ -780,7 +780,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
     <div className="space-y-8 pb-24">
 
       {error && <p className="text-xs text-red-400">{error}</p>}
-      
+
       <form
         onSubmit={handleSubmit(handleSubmitForm, handleInvalid)}
         noValidate
