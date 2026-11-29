@@ -4,11 +4,12 @@ import userEvent from "@testing-library/user-event"
 import type { ProviderModel } from "@repo/shared"
 import { TemplateForm } from "./TemplateForm"
 
-const { push, create, update, getAllModels } = vi.hoisted(() => ({
+const { push, create, update, getAllModels, getCatalog } = vi.hoisted(() => ({
   push: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
   getAllModels: vi.fn(),
+  getCatalog: vi.fn(),
 }))
 
 vi.mock("next/navigation", () => ({
@@ -35,6 +36,7 @@ vi.mock("@/lib/api", () => {
   return {
     ApiError,
     api: {
+      providers: { getCatalog },
       admin: {
         models: { getAll: getAllModels },
         categories: { getAll: vi.fn().mockResolvedValue([]) },
@@ -74,6 +76,10 @@ describe("TemplateForm", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     getAllModels.mockResolvedValue([model])
+    getCatalog.mockResolvedValue({
+      enabledProviders: ["FAL"],
+      prices: [],
+    })
   })
 
   it("shows an error summary instead of silently doing nothing", async () => {
@@ -83,9 +89,71 @@ describe("TemplateForm", () => {
     await screen.findByRole("option", { name: /Test Model/ })
     await user.click(screen.getByRole("button", { name: "Create Template" }))
     await waitFor(() => {
-      expect(screen.getByText(/Fix 2 fields before saving/)).toBeInTheDocument()
+      expect(
+        screen.getByText(/Please fix the highlighted fields before saving/),
+      ).toBeInTheDocument()
     })
     expect(create).not.toHaveBeenCalled()
+  })
+
+  it("does not preselect a model for a new template", async () => {
+    render(<TemplateForm mode="create" session={null} />)
+
+    const option = await screen.findByRole("option", { name: /Test Model/ })
+    const select = option.closest("select") as HTMLSelectElement
+    await waitFor(() => expect(select.value).toBe(""))
+  })
+
+  it("hides models whose provider is disabled", async () => {
+    const kieModel: ProviderModel = {
+      ...model,
+      id: "22222222-2222-4222-8222-222222222222",
+      providerKey: "KIE",
+      displayName: "Kie Model",
+      modelId: "kie/test",
+    }
+    getAllModels.mockResolvedValue([model, kieModel])
+    getCatalog.mockResolvedValue({
+      enabledProviders: ["FAL"],
+      prices: [],
+    })
+
+    render(<TemplateForm mode="create" session={null} />)
+
+    await screen.findByRole("option", { name: /Test Model/ })
+    expect(screen.queryByRole("option", { name: /Kie Model/ })).toBeNull()
+  })
+
+  it("groups enabled models by provider and shows picker details", async () => {
+    const kieModel: ProviderModel = {
+      ...model,
+      id: "22222222-2222-4222-8222-222222222222",
+      providerKey: "KIE",
+      displayName: "Kie Model",
+      modelId: "kie/test",
+    }
+    getAllModels.mockResolvedValue([model, kieModel])
+    getCatalog.mockResolvedValue({
+      enabledProviders: ["FAL", "KIE"],
+      prices: [
+        {
+          modelId: model.id,
+          pricingType: "PER_SECOND",
+          pricePerUnitMicros: 400,
+          audio: true,
+          effectiveTo: null,
+        },
+      ],
+    })
+
+    render(<TemplateForm mode="create" session={null} />)
+
+    const falOption = await screen.findByRole("option", { name: /Test Model/ })
+    expect(screen.getByRole("option", { name: /Kie Model/ })).toBeInTheDocument()
+    expect(screen.getByRole("group", { name: "Fal" })).toBeInTheDocument()
+    expect(screen.getByRole("group", { name: "Kie" })).toBeInTheDocument()
+    expect(falOption.textContent).toContain("$0.0004/s")
+    expect(falOption.textContent).toContain("max 10s")
   })
 
   it("auto-generates the slug from the template name", async () => {

@@ -12,10 +12,14 @@ import { useRouter } from "next/navigation"
 import { useForm, useWatch, type FieldErrors } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import {
+  buildModelPickerItems,
   compilePrompt,
   createTemplateSchema,
   extractPlaceholders,
+  groupModelPickerItems,
   normalizeSlug,
+  providerLabel,
+  type ModelPickerItem,
 } from "@repo/shared"
 import type {
   AdminSession,
@@ -24,7 +28,9 @@ import type {
   Category,
   CreateTemplateInput,
   ModelCapabilities,
+  ProviderCatalogResponse,
   ProviderModel,
+  TemplateMode,
 } from "@repo/shared"
 import { z } from "zod"
 import { BusyOverlay } from "@/components/ui"
@@ -62,6 +68,12 @@ const DEFAULT_PROMPT =
 
 function capabilitiesOf(model?: ProviderModel): Partial<ModelCapabilities> {
   return (model?.capabilities ?? {}) as Partial<ModelCapabilities>
+}
+
+function formatMicros(value: number | null | undefined): string {
+  return value === null || value === undefined
+    ? "—"
+    : `$${(value / 1_000_000).toFixed(4)}`
 }
 
 function toFormInput(
@@ -120,6 +132,11 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
   const [submitAttempted, setSubmitAttempted] = useState(false)
   const [slugTouched, setSlugTouched] = useState(isEdit)
   const [models, setModels] = useState<ProviderModel[]>([])
+  const [catalog, setCatalog] = useState<ProviderCatalogResponse>({
+    enabledProviders: [],
+    prices: [],
+  })
+  const [modeFilter, setModeFilter] = useState<string>("ALL")
   const [categories, setCategories] = useState<Category[]>([])
   const [modelsStatus, setModelsStatus] = useState<
     "loading" | "ready" | "error"
@@ -241,38 +258,17 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
 
     Promise.all([
       api.admin.models.getAll({ status: "ACTIVE" }),
+      api.providers.getCatalog(),
       api.admin.categories.getAll(),
     ])
-      .then(([modelList, categoryList]) => {
+      .then(([modelList, providerCatalog, categoryList]) => {
         if (cancelled) return
         setModels(modelList)
+        setCatalog(providerCatalog)
         setCategories(categoryList)
         setModelsStatus("ready")
-
-        if (!getValues("modelId") && modelList[0]) {
-          const model = modelList[0]
-          const caps = capabilitiesOf(model)
-          setValue("modelId", model.id)
-          if (
-            caps.aspectRatios?.length &&
-            !caps.aspectRatios.includes(getValues("aspectRatio"))
-          ) {
-            setValue("aspectRatio", caps.aspectRatios[0])
-          }
-          const durations = (caps.durations ?? []).filter(
-            (value): value is number =>
-              typeof value === "number" && value > 0,
-          )
-          if (
-            durations.length > 0 &&
-            !durations.includes(getValues("durationSeconds"))
-          ) {
-            setValue("durationSeconds", durations[0])
-          }
-          if (caps.resolutions?.length) {
-            setValue("resolution", caps.resolutions[0])
-          }
-        }
+        // New templates start with no model selected. Editing an existing
+        // template keeps its saved model untouched.
       })
       .catch((err) => {
         if (cancelled) return
@@ -726,24 +722,53 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
     )
   }
 
-  const modelOptions = (() => {
-    if (!modelId || models.some((model) => model.id === modelId)) {
-      return models
-    }
-    return [
-      ...models,
-      {
-        id: modelId,
-        providerKey: "FAL",
-        modelId,
-        displayName: "Current template model",
-        capabilities: capabilities as ModelCapabilities,
-        isActive: false,
-        createdAt: "",
-        updatedAt: "",
-      } as ProviderModel,
-    ]
-  })()
+  const pickerItems = buildModelPickerItems({
+    models,
+    prices: catalog.prices,
+    enabledProviders: catalog.enabledProviders,
+    durationSeconds,
+    modeFilter,
+  })
+  const groupedPickerItems = groupModelPickerItems(pickerItems)
+  const selectedPickerItem = pickerItems.find((item) => item.id === modelId)
+
+  // An existing (possibly published) template keeps its saved model even if
+  // that provider is now disabled. We never rewrite a published template.
+  const currentModelItem: ModelPickerItem | null =
+    isEdit && modelId && !selectedPickerItem
+      ? {
+          id: modelId,
+          provider: selectedModel?.providerKey ?? "FAL",
+          providerLabel: providerLabel(selectedModel?.providerKey ?? "FAL"),
+          modelId: selectedModel?.modelId ?? modelId,
+          displayName: selectedModel?.displayName ?? "Current template model",
+          mode: capabilities.mode ?? "TEXT_TO_VIDEO",
+          pricePerSecondMicros: null,
+          estimatedCostMicros: null,
+          audioSupported: false,
+          maxDurationSec: null,
+          resolutions: capabilities.resolutions ?? [],
+          status: "ENABLED",
+        }
+      : null
+
+  const pickerGroups = currentModelItem
+    ? [
+        ...groupedPickerItems,
+        {
+          provider: currentModelItem.provider,
+          label: `${currentModelItem.providerLabel} (current)`,
+          models: [currentModelItem],
+        },
+      ]
+    : groupedPickerItems
+
+  const modeFilterOptions: Array<{ value: string; label: string }> = [
+    { value: "ALL", label: "All modes" },
+    ...(["TEXT_TO_VIDEO", "IMAGE_TO_VIDEO", "VIDEO_TO_VIDEO", "REFERENCE_TO_VIDEO"] as TemplateMode[]).map(
+      (value) => ({ value, label: value.replaceAll("_", " ").toLowerCase() }),
+    ),
+  ]
 
   const uploadError = previewUpload.error ?? posterUpload.error
   const overlayProgress =
@@ -982,6 +1007,21 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+              <Field label="Template mode">
+                <select
+                  aria-label="Template mode"
+                  value={modeFilter}
+                  onChange={(event) => setModeFilter(event.target.value)}
+                  className="input"
+                >
+                  {modeFilterOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+
               <Field
                 label="Model"
                 className="sm:col-span-2"
@@ -997,17 +1037,65 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                 >
                   {modelsStatus === "loading" ? (
                     <option value="">Loading models...</option>
-                  ) : modelOptions.length === 0 ? (
-                    <option value="">No active models — register one first</option>
                   ) : (
-                    modelOptions.map((model) => (
-                      <option key={model.id} value={model.id}>
-                        {model.displayName} ({model.modelId})
-                      </option>
-                    ))
+                    <>
+                      <option value="">Select a model</option>
+                      {pickerGroups.length === 0 ? (
+                        <option value="" disabled>
+                          No active models are available for this mode
+                        </option>
+                      ) : (
+                        pickerGroups.map((group) => (
+                          <optgroup key={`${group.provider}-${group.label}`} label={group.label}>
+                            {group.models.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.displayName} ({item.modelId}) — {item.providerLabel} •{" "}
+                                {item.mode} • {item.pricePerSecondMicros === null
+                                  ? "no per-second price"
+                                  : `${formatMicros(item.pricePerSecondMicros)}/s`} • est{" "}
+                                {formatMicros(item.estimatedCostMicros)} • audio{" "}
+                                {item.audioSupported ? "yes" : "no"} • max{" "}
+                                {item.maxDurationSec ?? "—"}s •{" "}
+                                {item.resolutions.join(",") || "any resolution"} • Active
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))
+                      )}
+                    </>
                   )}
                 </select>
               </Field>
+
+              {selectedPickerItem && (
+                <div className="rounded-xl border border-line bg-surface-2/40 p-4 sm:col-span-2 lg:col-span-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-medium text-foreground">
+                      {selectedPickerItem.displayName}
+                    </p>
+                    <span className="rounded-full border border-accent/30 bg-accent/15 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-accent">
+                      {selectedPickerItem.status}
+                    </span>
+                    <span className="rounded-full border border-line-strong px-2 py-0.5 font-mono text-[10px] text-muted">
+                      {selectedPickerItem.providerLabel}
+                    </span>
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-[11px] text-muted sm:grid-cols-4">
+                    <p>Mode: {selectedPickerItem.mode}</p>
+                    <p>
+                      Price/s: {formatMicros(selectedPickerItem.pricePerSecondMicros)}
+                    </p>
+                    <p>
+                      Est. cost: {formatMicros(selectedPickerItem.estimatedCostMicros)}
+                    </p>
+                    <p>Audio: {selectedPickerItem.audioSupported ? "yes" : "no"}</p>
+                    <p>Max duration: {selectedPickerItem.maxDurationSec ?? "—"}s</p>
+                    <p>
+                      Resolutions: {selectedPickerItem.resolutions.join(", ") || "—"}
+                    </p>
+                  </div>
+                </div>
+              )}
 
               <Field label="Aspect Ratio">
                 <select {...register("aspectRatio")} className="input">

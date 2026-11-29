@@ -4,6 +4,7 @@ import { api } from "@/lib/api"
 import type { Me } from "@/lib/api"
 import {
   Boxes,
+  Cpu,
   Film,
   LayoutDashboard,
   Settings,
@@ -31,6 +32,7 @@ export const ADMIN_NAV_ITEMS: NavItem[] = [
   { href: "/admin/templates", label: "Templates", icon: Film, permission: "templates:read", exact: false },
   { href: "/admin/templates/new", label: "New Template", icon: Film, permission: "templates:create", exact: false },
   { href: "/admin/models", label: "Models", icon: Boxes, permission: "models:read", exact: false },
+  { href: "/admin/providers", label: "Providers", icon: Cpu, permission: "providers:manage", exact: false },
   { href: "/admin/generations", label: "Generations", icon: Zap, permission: "generations:read_all", exact: false },
   { href: "/admin/accounts", label: "Accounts", icon: Users, permission: "users:read", exact: false },
   { href: "/admin/support", label: "Support", icon: Users, permission: "support:access", exact: false },
@@ -50,6 +52,7 @@ export const PAGE_PERMISSIONS: Record<string, Permission | null> = {
   "/admin/templates": "templates:read",
   "/admin/templates/new": "templates:create",
   "/admin/models": "models:read",
+  "/admin/providers": "providers:manage",
   "/admin/categories": "categories:read",
   "/admin/assets": "assets:read",
   "/admin/generations": "generations:read_all",

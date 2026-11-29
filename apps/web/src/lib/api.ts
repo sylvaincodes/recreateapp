@@ -22,6 +22,10 @@ import type {
   PricingPreviewRequest,
   PricingPreviewResponse,
   PlatformPricingSettings,
+  ProviderCatalogResponse,
+  ProviderConfigResponse,
+  ProviderConfigUpdateInput,
+  ProviderKey,
   ProviderModel,
   SubscriptionPlan,
   UpdateCreditPackInput,
@@ -332,6 +336,18 @@ export const api = {
           },
         ),
     },
+    providers: {
+      getAll: () =>
+        apiRequestWithCache<ProviderConfigResponse[]>("/admin/providers"),
+      update: (provider: ProviderKey, data: ProviderConfigUpdateInput) =>
+        apiRequestWithCache<ProviderConfigResponse>(
+          `/admin/providers/${provider}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify(data),
+          },
+        ),
+    },
     models: {
       getAll: (params?: { status?: string; mode?: string }) => {
         const search = new URLSearchParams()
@@ -463,6 +479,10 @@ export const api = {
         }),
     },
     me: getMe,
+  },
+  providers: {
+    getCatalog: () =>
+      apiRequestWithCache<ProviderCatalogResponse>("/providers/catalog"),
   },
   templates: {
     getAll: (params?: PaginationParams) =>
