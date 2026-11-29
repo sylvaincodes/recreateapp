@@ -25,6 +25,14 @@
   "dependencies": {
     "zod": "^3.23.0"
   },
+  "peerDependencies": {
+    "@fal-ai/client": "^1.4.0"
+  },
+  "peerDependenciesMeta": {
+    "@fal-ai/client": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "typescript": "^5.0.0",

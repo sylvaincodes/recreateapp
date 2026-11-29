@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { ReferenceSyntax, } from './placeholders.js';
 import { placeholderKeySchema } from './placeholders.js';
 import { slugSchema } from './slug.js';
+import { providerKeySchema, type ProviderKey } from './video/providers/provider-key.js';
 
 export * from './placeholders.js';
 export * from './pricing.js';
@@ -88,7 +89,7 @@ export type PublishTemplateInput = z.infer<typeof publishTemplateSchema>;
 // ============================================================================
 
 export const createModelSchema = z.object({
-  providerKey: z.string().min(1, "Provider key is required"),
+  providerKey: providerKeySchema,
   modelId: z.string().min(1, "Model ID is required"),
   displayName: z.string().min(1, "Display name is required"),
   capabilities: z.record(z.any()).optional(),
@@ -482,7 +483,7 @@ export interface ModelCapabilities {
 
 export interface ProviderModel {
   id: string;
-  providerKey: string;
+  providerKey: ProviderKey;
   modelId: string;
   displayName: string;
   capabilities: ModelCapabilities;
@@ -492,7 +493,7 @@ export interface ProviderModel {
 }
 
 export interface CreateProviderModelInput {
-  providerKey?: string;
+  providerKey?: ProviderKey;
   displayName: string;
   modelId: string;
   capabilities?: Partial<ModelCapabilities>;
@@ -657,7 +658,7 @@ export interface AdminTemplateVersion {
   description: string | null;
   previewAssetId?: string | null;
   posterAssetId?: string | null;
-  providerKey?: string;
+  providerKey?: ProviderKey;
   modelId: string;
   mode?: TemplateMode;
   sourceVideoUrl?: string | null;
@@ -777,7 +778,7 @@ export interface AdminGeneration {
   templateVersionId: string;
   status: GenerationStatus;
   modelId: string;
-  providerKey: string;
+  providerKey: ProviderKey;
   providerRequestId?: string | null;
   creditsReserved: number;
   creditsSpent: number;
