@@ -67,6 +67,46 @@ enum ProviderKey {
 }
 
 // ============================================================================
+// ReservationState — lifecycle of a provider spend reservation
+// ============================================================================
+enum ReservationState {
+  RESERVED
+  SETTLED
+  RELEASED
+}
+
+// ============================================================================
+// ProviderConfig — admin-controlled provider state and daily spend cap
+// ============================================================================
+model ProviderConfig {
+  provider             ProviderKey @id
+  enabled              Boolean     @default(true)
+  dailySpendCapMicros  BigInt
+  disabledReason       String?
+  disabledAt           DateTime?
+  updatedBy            String?
+  updatedAt            DateTime    @updatedAt
+}
+
+// ============================================================================
+// ProviderSpendReservation — idempotent per-generation provider spend hold
+// ============================================================================
+model ProviderSpendReservation {
+  id             String           @id @default(uuid())
+  generationId   String           @unique
+  provider       ProviderKey
+  reservedMicros BigInt
+  settledMicros  BigInt?
+  state          ReservationState @default(RESERVED)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  settledAt      DateTime?
+  releasedAt     DateTime?
+
+  @@index([provider, state, createdAt])
+}
+
+// ============================================================================
 // ModelPricingType — how a model's price is billed
 // ============================================================================
 enum ModelPricingType {

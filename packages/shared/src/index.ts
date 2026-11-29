@@ -6,6 +6,7 @@ import { providerKeySchema, type ProviderKey } from './video/providers/provider-
 
 export * from './placeholders.js';
 export * from './pricing.js';
+export * from './provider-settings.js';
 export * from './slug.js';
 export {
   providerKeySchema,
@@ -344,7 +345,8 @@ export type Permission =
   | "audit_logs:read"
   | "assets:read"
   | "categories:read"
-  | "models:read";
+  | "models:read"
+  | "providers:manage";
 
 export const ALL_PERMISSIONS: Permission[] = [
   "users:read",
@@ -369,6 +371,7 @@ export const ALL_PERMISSIONS: Permission[] = [
   "assets:read",
   "categories:read",
   "models:read",
+  "providers:manage",
 ];
 
 export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
