@@ -12,9 +12,10 @@ import { PricingSettingsModule } from "../pricing-settings/pricing-settings.modu
 import { MarkupOverridesModule } from "../markup-overrides/markup-overrides.module.js";
 import { SubscriptionsModule } from "../subscriptions/subscriptions.module.js";
 import { VideoProvidersModule } from "../video-providers/video-providers.module.js";
+import { ProviderSettingsModule } from "../provider-settings/provider-settings.module.js";
 
 @Module({
-  imports: [PrismaModule, AuthModule, CreditsModule, StorageModule, AuditLogsModule, ModelsModule, PricingSettingsModule, MarkupOverridesModule, SubscriptionsModule, VideoProvidersModule],
+  imports: [PrismaModule, AuthModule, CreditsModule, StorageModule, AuditLogsModule, ModelsModule, PricingSettingsModule, MarkupOverridesModule, SubscriptionsModule, VideoProvidersModule, ProviderSettingsModule],
   providers: [GenerationsService],
   controllers: [GenerationsController, AdminGenerationsController],
   exports: [GenerationsService],

@@ -24,6 +24,7 @@ import { CreditPacksModule } from "./credit-packs/credit-packs.module.js";
 import { StripeWebhookModule } from "./webhooks/stripe/stripe-webhook.module.js";
 import { ModerationModule } from "./moderation/moderation.module.js";
 import { SupportModule } from "./support/support.module.js";
+import { ProviderSettingsModule } from "./provider-settings/provider-settings.module.js";
 
 @Module({
   imports: [
@@ -50,6 +51,7 @@ import { SupportModule } from "./support/support.module.js";
     StripeWebhookModule,
     ModerationModule,
     SupportModule,
+    ProviderSettingsModule,
   ],
   controllers: [HealthController],
   providers: [],

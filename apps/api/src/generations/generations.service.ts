@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { GenerationStatus, Prisma, TemplateMapsTo } from "@prisma/client";
 import {
@@ -22,6 +23,10 @@ import {
   type VideoProviderRegistry,
   type VideoTemplateVersion,
 } from "@repo/shared/video";
+import {
+  PROVIDER_UNAVAILABLE_MESSAGE,
+} from "@repo/shared";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { VIDEO_PROVIDER_REGISTRY } from "../video-providers/video-providers.module.js";
 import { AuditLogsService } from "../audit-logs/audit-logs.service.js";
@@ -29,6 +34,8 @@ import { CreditsService } from "../credits/credits.service.js";
 import { MarkupOverridesService } from "../markup-overrides/markup-overrides.service.js";
 import { ModelsService } from "../models/models.service.js";
 import { PricingSettingsService } from "../pricing-settings/pricing-settings.service.js";
+import { ProviderConfigService } from "../provider-settings/provider-config.service.js";
+import { ProviderSpendReservationsService } from "../provider-settings/provider-spend-reservations.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { StorageService } from "../storage/storage.service.js";
 import { SubscriptionsService } from "../subscriptions/subscriptions.service.js";
@@ -53,6 +60,8 @@ export class GenerationsService {
     private readonly subscriptions: SubscriptionsService,
     @Inject(VIDEO_PROVIDER_REGISTRY)
     private readonly providers: VideoProviderRegistry,
+    private readonly providerConfigs: ProviderConfigService,
+    private readonly reservations: ProviderSpendReservationsService,
   ) {
     void this.recoverStuckGenerations();
   }
@@ -169,19 +178,44 @@ export class GenerationsService {
       role !== "ADMIN" &&
       !(await this.subscriptions.hasPaidSubscriptionInGoodStanding(userId));
 
+    const generationId = randomUUID();
+    try {
+      await this.providerConfigs.assertAvailable(model.providerKey);
+    } catch (error) {
+      if (isVideoProviderError(error)) {
+        throw new ServiceUnavailableException(PROVIDER_UNAVAILABLE_MESSAGE);
+      }
+      throw error;
+    }
+
+    const spendReserved = await this.reservations.reserve(
+      generationId,
+      model.providerKey,
+      providerCostMicros,
+    );
+    if (!spendReserved) {
+      throw new ServiceUnavailableException(PROVIDER_UNAVAILABLE_MESSAGE);
+    }
+
     // Reserve credits atomically (skip for zero-cost generations)
     if (creditsCharged > 0) {
-      await this.credits.reserveCredits({
-        userId,
-        amount: creditsCharged,
-        reason: `Generation reservation for template ${template.slug}`,
-        referenceType: "Generation",
-      });
+      try {
+        await this.credits.reserveCredits({
+          userId,
+          amount: creditsCharged,
+          reason: `Generation reservation for template ${template.slug}`,
+          referenceType: "Generation",
+        });
+      } catch (error) {
+        await this.reservations.release(generationId);
+        throw error;
+      }
     }
 
     // Create generation record with full pricing snapshot
     const generation = await this.prisma.generation.create({
       data: {
+        id: generationId,
         userId,
         templateId,
         templateVersionId: version.id,
@@ -533,6 +567,7 @@ export class GenerationsService {
       });
 
       let videoUrl: string | null = null;
+      let actualCostMicros: number | null = null;
       for (let attempt = 0; attempt < VIDEO_MAX_POLL_ATTEMPTS; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, VIDEO_POLL_INTERVAL_MS));
 
@@ -550,6 +585,7 @@ export class GenerationsService {
           try {
             const result = await provider.getResult({ providerKey, endpointId, requestId });
             videoUrl = result.videoUrl;
+            actualCostMicros = result.costMicros ?? null;
           } catch (error) {
             await this.failGeneration(generationId, this.failureCodeFor(error));
             return;
@@ -562,6 +598,11 @@ export class GenerationsService {
         await this.failGeneration(generationId, "PROVIDER_TIMEOUT");
         return;
       }
+
+      await this.reservations.settle(
+        generationId,
+        actualCostMicros ?? generation.providerCostMicros,
+      );
 
       let outputAssetId: string | null = null;
       try {
@@ -630,6 +671,12 @@ export class GenerationsService {
         completedAt: new Date(),
       },
     });
+
+    // A generation with no provider request ID failed before the provider
+    // could charge, so its spend reservation can be released.
+    if (!generation.providerRequestId) {
+      await this.reservations.release(generationId);
+    }
 
     // Refund reserved credits on failure
     if (generation.creditsReserved > 0) {

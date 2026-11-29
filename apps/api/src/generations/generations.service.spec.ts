@@ -1,6 +1,8 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
+import { ServiceUnavailableException } from "@nestjs/common";
 import { GenerationsService } from "./generations.service.js";
 import { GenerationStatus } from "@prisma/client";
+import { PROVIDER_UNAVAILABLE_MESSAGE } from "@repo/shared";
 import { CreditsService } from "../credits/credits.service.js";
 import { StorageService } from "../storage/storage.service.js";
 import { AuditLogsService } from "../audit-logs/audit-logs.service.js";
@@ -13,6 +15,7 @@ import {
   applyWatermark,
   createVideoProviderRegistry,
   MockVideoAdapter,
+  VideoProviderError,
   type VideoProviderRegistry,
 } from "@repo/shared/video";
 
@@ -37,6 +40,12 @@ const mockModels = { getById: vi.fn() } as unknown as ModelsService;
 const mockPricingSettings = { getCurrent: vi.fn() } as unknown as PricingSettingsService;
 const mockMarkupOverrides = { getForModel: vi.fn() } as unknown as MarkupOverridesService;
 const mockSubscriptions = { hasPaidSubscriptionInGoodStanding: vi.fn() } as unknown as SubscriptionsService;
+const mockProviderConfigs = { assertAvailable: vi.fn() } as any;
+const mockReservations = {
+  reserve: vi.fn(),
+  settle: vi.fn(),
+  release: vi.fn(),
+} as any;
 
 function makeService(
   providers: VideoProviderRegistry = createVideoProviderRegistry([
@@ -53,6 +62,8 @@ function makeService(
     mockMarkupOverrides,
     mockSubscriptions,
     providers,
+    mockProviderConfigs,
+    mockReservations,
   );
 }
 
@@ -127,6 +138,10 @@ beforeEach(() => {
   mockPrisma.generation.findMany.mockResolvedValue([]);
   mockPrisma.generation.create.mockResolvedValue(createdGeneration);
   mockPrisma.generation.update.mockResolvedValue(createdGeneration);
+  mockProviderConfigs.assertAvailable.mockResolvedValue(undefined);
+  mockReservations.reserve.mockResolvedValue(true);
+  mockReservations.settle.mockResolvedValue(undefined);
+  mockReservations.release.mockResolvedValue(undefined);
   mockModels.getById.mockResolvedValue(model);
   mockPricingSettings.getCurrent.mockResolvedValue(null);
   mockMarkupOverrides.getForModel.mockResolvedValue(null);
@@ -272,13 +287,14 @@ describe("GenerationsService provider selection", () => {
     mockPrisma.generation.findUnique.mockResolvedValue(
       queuedGeneration({ providerKey: "KIE" }),
     );
-    const registry = createVideoProviderRegistry([
-      new MockVideoAdapter({ providerKey: "FAL" }),
-    ]);
+    const falAdapter = new MockVideoAdapter({ providerKey: "FAL" });
+    const submit = vi.spyOn(falAdapter, "submit");
+    const registry = createVideoProviderRegistry([falAdapter]);
     const service = makeService(registry);
 
     await (service as any).processGeneration("generation-1");
 
+    expect(submit).not.toHaveBeenCalled();
     expect(mockPrisma.generation.update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -323,6 +339,118 @@ describe("GenerationsService provider selection", () => {
       "generation-1",
       undefined,
       { code: "PROVIDER_TIMEOUT" },
+    );
+  });
+});
+
+describe("GenerationsService provider spend control", () => {
+  const createInput = {
+    userId: "user-1",
+    templateId: "template-1",
+    inputValues: { name: "x" },
+  };
+
+  async function runCompletedGeneration(
+    adapter: MockVideoAdapter,
+    generationOverrides: Record<string, unknown> = {},
+  ) {
+    vi.useFakeTimers();
+    try {
+      mockPrisma.generation.findUnique.mockResolvedValue({
+        ...createdGeneration,
+        ...generationOverrides,
+      });
+      mockStorage.presign.mockResolvedValue({
+        key: "output/generation-1.mp4",
+        uploadUrl: "http://r2/upload",
+      });
+      mockStorage.complete.mockResolvedValue({ assetId: "asset-1" });
+      const service = makeService(createVideoProviderRegistry([adapter]));
+      const processing = (service as any).processGeneration("generation-1");
+
+      await vi.advanceTimersByTimeAsync(3_000);
+      await processing;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it("rejects a disabled provider before credits are held", async () => {
+    mockProviderConfigs.assertAvailable.mockRejectedValue(
+      new VideoProviderError("PROVIDER_DISABLED", PROVIDER_UNAVAILABLE_MESSAGE),
+    );
+    const service = makeService();
+
+    await expect(service.createGeneration(createInput)).rejects.toMatchObject({
+      message: PROVIDER_UNAVAILABLE_MESSAGE,
+      status: 503,
+    });
+    expect(mockReservations.reserve).not.toHaveBeenCalled();
+    expect(mockCredits.reserveCredits).not.toHaveBeenCalled();
+    expect(mockPrisma.generation.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects a capped provider before credits are held", async () => {
+    mockReservations.reserve.mockResolvedValue(false);
+    const service = makeService();
+
+    await expect(service.createGeneration(createInput)).rejects.toMatchObject({
+      message: PROVIDER_UNAVAILABLE_MESSAGE,
+      status: 503,
+    });
+    expect(PROVIDER_UNAVAILABLE_MESSAGE).not.toMatch(/FAL|KIE/i);
+    expect(mockCredits.reserveCredits).not.toHaveBeenCalled();
+    expect(mockPrisma.generation.create).not.toHaveBeenCalled();
+  });
+
+  it("releases a spend reservation when generation fails before provider charge", async () => {
+    mockPrisma.generation.findUnique.mockResolvedValue({
+      ...createdGeneration,
+      creditsReserved: 0,
+      providerRequestId: null,
+    });
+    const service = makeService();
+
+    await (service as any).failGeneration("generation-1", "GENERATION_FAILED");
+
+    expect(mockReservations.release).toHaveBeenCalledWith("generation-1");
+  });
+
+  it("keeps a spend reservation when the provider request id is ambiguous", async () => {
+    mockPrisma.generation.findUnique.mockResolvedValue({
+      ...createdGeneration,
+      creditsReserved: 0,
+      providerRequestId: "provider-request-1",
+    });
+    const service = makeService();
+
+    await (service as any).failGeneration("generation-1", "PROVIDER_TIMEOUT");
+
+    expect(mockReservations.release).not.toHaveBeenCalled();
+  });
+
+  it("settles the reservation with the provider-reported cost", async () => {
+    const adapter = new MockVideoAdapter({
+      providerKey: "FAL",
+      costMicros: 1_234,
+    });
+
+    await runCompletedGeneration(adapter);
+
+    expect(mockReservations.settle).toHaveBeenCalledWith(
+      "generation-1",
+      1_234,
+    );
+  });
+
+  it("settles the reservation with the estimated cost when none is reported", async () => {
+    const adapter = new MockVideoAdapter({ providerKey: "FAL" });
+
+    await runCompletedGeneration(adapter, { providerCostMicros: 7_777 });
+
+    expect(mockReservations.settle).toHaveBeenCalledWith(
+      "generation-1",
+      7_777,
     );
   });
 });

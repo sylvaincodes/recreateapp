@@ -27,6 +27,31 @@ function stringValues(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === "string" && item.length > 0);
 }
 
+function numericValue(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : null;
+}
+
+function extractCostMicros(result: unknown): number | null {
+  if (!result || typeof result !== "object") return null;
+  const candidate = result as Record<string, unknown>;
+  const directMicros = numericValue(candidate.costMicros);
+  if (directMicros !== null) return Math.round(directMicros);
+
+  const cost = candidate.cost;
+  if (cost && typeof cost === "object") {
+    const costRecord = cost as Record<string, unknown>;
+    const micros = numericValue(costRecord.totalMicros);
+    if (micros !== null) return Math.round(micros);
+    const totalUsd = numericValue(costRecord.total);
+    if (totalUsd !== null) return Math.round(totalUsd * 1_000_000);
+  }
+
+  const usd = numericValue(candidate.cost_usd);
+  return usd === null ? null : Math.round(usd * 1_000_000);
+}
+
 export class FalVideoAdapter implements VideoProvider {
   public readonly key: ProviderKey;
   private readonly credentials?: string;
@@ -90,6 +115,7 @@ export class FalVideoAdapter implements VideoProvider {
         status: String(rawStatus),
         outputUrl: outputUrl ?? null,
         error: hasError ? "Video provider job failed." : null,
+        costMicros: extractCostMicros(statusData),
         raw: statusData,
       };
     } catch (error) {
@@ -108,7 +134,11 @@ export class FalVideoAdapter implements VideoProvider {
         response && typeof response === "object" && "data" in response
           ? (response as { data: unknown }).data
           : response;
-      return { videoUrl: this.extractVideoUrl(raw), raw };
+      return {
+        videoUrl: this.extractVideoUrl(raw),
+        costMicros: extractCostMicros(raw),
+        raw,
+      };
     } catch (error) {
       throw toVideoProviderError(error, "PROVIDER_JOB_FAILED", context.providerKey);
     }

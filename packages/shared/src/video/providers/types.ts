@@ -45,11 +45,13 @@ export interface VideoPollResult {
   status: string;
   outputUrl?: string | null;
   error?: string | null;
+  costMicros?: number | null;
   raw?: unknown;
 }
 
 export interface VideoResult {
   videoUrl: string | null;
+  costMicros?: number | null;
   raw: unknown;
 }
 

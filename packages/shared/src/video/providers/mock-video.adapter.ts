@@ -25,6 +25,7 @@ export interface MockVideoAdapterOptions {
   requestIds?: string[];
   pollSteps?: MockPollStep[];
   videoUrl?: string;
+  costMicros?: number;
   ambiguousSubmit?: boolean;
   ambiguousErrorCode?: ProviderErrorCode;
   submitErrorCode?: ProviderErrorCode;
@@ -35,6 +36,7 @@ export class MockVideoAdapter implements VideoProvider {
   private readonly requestIds: string[];
   private readonly pollSteps: MockPollStep[];
   private readonly videoUrl: string;
+  private readonly costMicros?: number;
   private readonly ambiguousSubmit: boolean;
   private readonly ambiguousErrorCode?: ProviderErrorCode;
   private readonly submitErrorCode?: ProviderErrorCode;
@@ -45,6 +47,7 @@ export class MockVideoAdapter implements VideoProvider {
     this.requestIds = options.requestIds ?? ["mock-request-1"];
     this.pollSteps = options.pollSteps ?? [{ status: "COMPLETED" }];
     this.videoUrl = options.videoUrl ?? "https://mock.example.com/video.mp4";
+    this.costMicros = options.costMicros;
     this.ambiguousSubmit = options.ambiguousSubmit ?? false;
     this.ambiguousErrorCode = options.ambiguousErrorCode;
     this.submitErrorCode = options.submitErrorCode;
@@ -71,12 +74,14 @@ export class MockVideoAdapter implements VideoProvider {
       status: step.status,
       outputUrl: step.outputUrl ?? null,
       error: step.error ?? null,
+      costMicros: this.costMicros,
     };
   }
 
   async getResult(_context: VideoRequestContext): Promise<VideoResult> {
     return {
       videoUrl: this.videoUrl,
+      costMicros: this.costMicros,
       raw: { video_url: this.videoUrl },
     };
   }
