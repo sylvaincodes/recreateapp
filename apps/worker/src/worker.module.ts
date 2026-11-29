@@ -9,6 +9,8 @@ import { CreditsModule } from "./credits/credits.module.js";
 import { OutboxModule } from "./outbox/outbox.module.js";
 import { HealthModule } from "./health/health.module.js";
 import { MonitoringModule } from "./monitoring/monitoring.module.js";
+import { ProviderSettingsModule } from "./provider-settings/provider-settings.module.js";
+import { VideoProvidersModule } from "./video-providers/video-providers.module.js";
 
 @Module({
   imports: [
@@ -22,6 +24,8 @@ import { MonitoringModule } from "./monitoring/monitoring.module.js";
     OutboxModule,
     HealthModule,
     MonitoringModule,
+    ProviderSettingsModule,
+    VideoProvidersModule,
   ],
 })
 export class WorkerModule {}

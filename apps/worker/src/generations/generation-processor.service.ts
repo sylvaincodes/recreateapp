@@ -12,7 +12,9 @@ import { OutputStorageService } from "../storage/output-storage.service.js";
 import {
   GenerationStatus,
   Prisma,
+  type ProviderKey,
 } from "@prisma/client";
+import { ProviderSpendService } from "../provider-settings/provider-spend.service.js";
 
 const MAX_SUBMIT_ATTEMPTS = 5;
 const MAX_POLL_ATTEMPTS = 120;
@@ -30,6 +32,7 @@ export class GenerationProcessorService {
     private readonly providers: ProvidersService,
     private readonly outbox: OutboxEventService,
     private readonly outputStorage: OutputStorageService,
+    private readonly providerSpend: ProviderSpendService,
   ) {}
 
   async processSubmit(generationId: string) {
@@ -69,6 +72,14 @@ export class GenerationProcessorService {
         attemptSubmitting: generation.attemptSubmitting + 1,
       },
     });
+
+    const providerEnabled = await this.providerSpend.assertEnabled(
+      generation.providerKey as ProviderKey,
+    );
+    if (!providerEnabled) {
+      await this.failGeneration(generationId, "PROVIDER_DISABLED");
+      return;
+    }
 
     try {
       const result = await this.providers.submit(generation);
@@ -117,6 +128,7 @@ export class GenerationProcessorService {
   async processPoll(generationId: string) {
     const generation = await this.prisma.generation.findUnique({
       where: { id: generationId },
+      include: { model: true },
     });
 
     if (!generation) {
@@ -149,13 +161,27 @@ export class GenerationProcessorService {
       return;
     }
 
+    const endpointId = generation.model?.modelId;
+    if (!endpointId) {
+      await this.failGeneration(
+        generationId,
+        "No model endpoint for polling",
+      );
+      return;
+    }
+
     try {
       const result = await this.providers.poll(
         generation.providerRequestId,
         generation.providerKey,
+        endpointId,
       );
 
       if (result.status === "completed" || result.status === "COMPLETED") {
+        await this.providerSpend.settle(
+          generationId,
+          result.costMicros ?? generation.providerCostMicros ?? 0,
+        );
         await this.prisma.generation.update({
           where: { id: generationId },
           data: {
@@ -247,6 +273,14 @@ export class GenerationProcessorService {
       const inputValuesJson = this.withoutOutputUrl(generation.inputValuesJson);
 
       await this.prisma.$transaction(async (tx) => {
+        // Poll may already have settled with the provider-reported cost; this
+        // is an idempotent fallback for webhook-only completions.
+        await this.providerSpend.settle(
+          generationId,
+          generation.providerCostMicros ?? 0,
+          tx as any,
+        );
+
         await tx.generation.update({
           where: { id: generationId },
           data: {
@@ -384,6 +418,11 @@ export class GenerationProcessorService {
           completedAt: new Date(),
         },
       });
+
+      // No provider request means the provider could not have charged.
+      if (!generation.providerRequestId) {
+        await this.providerSpend.release(generationId, tx as any);
+      }
 
       if (generation.creditsReserved > 0) {
         await tx.creditTransaction.create({
