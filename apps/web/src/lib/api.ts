@@ -265,6 +265,8 @@ export interface PaginationParams {
   limit?: number
   cursor?: string
   status?: string
+  mode?: string
+  provider?: string
   search?: string
   categoryId?: string
 }
@@ -349,14 +351,23 @@ export const api = {
         ),
     },
     models: {
-      getAll: (params?: { status?: string; mode?: string }) => {
-        const search = new URLSearchParams()
-        if (params?.status) search.set("status", params.status)
-        if (params?.mode) search.set("mode", params.mode)
-        const query = search.toString()
-        return apiRequestWithCache<ProviderModel[]>(
-          `/admin/models${query ? `?${query}` : ""}`,
-        )
+      getPage: (params?: PaginationParams) =>
+        apiRequestWithCache<PaginatedResponse<ProviderModel>>(
+          withQuery("/admin/models", params),
+        ),
+      getAll: async (params?: PaginationParams): Promise<ProviderModel[]> => {
+        const items: ProviderModel[] = []
+        let cursor: string | undefined
+        do {
+          const page = await api.admin.models.getPage({
+            ...params,
+            cursor,
+            limit: 100,
+          })
+          items.push(...page.items)
+          cursor = page.nextCursor ?? undefined
+        } while (cursor)
+        return items
       },
       create: (data: CreateProviderModelInput) =>
         apiRequestWithCache<ProviderModel>("/admin/models", {

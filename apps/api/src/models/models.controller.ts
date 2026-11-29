@@ -13,11 +13,13 @@ import {
 import { ModelsService } from "./models.service.js";
 import type {
   CreateModelInput,
+  PaginatedResponse,
+  ProviderModel,
   UpdateModelInput,
-  ProviderModelResponse,
 } from "@repo/shared";
 import { AuthGuard } from "../auth/auth.guard.js";
 import { Permissions, PermissionsGuard } from "../auth/permissions.guard.js";
+import { parsePagination } from "../common/pagination.js";
 import { ZodValidationPipe } from "../common/zod-validation.pipe.js";
 import {
   createModelSchema,
@@ -34,8 +36,12 @@ export class ModelsController {
   async getAll(
     @Query("status") status?: string,
     @Query("mode") mode?: string,
-  ) {
-    return this.modelsService.getAll({ status, mode });
+    @Query("provider") provider?: string,
+    @Query("limit") limit?: string,
+    @Query("cursor") cursor?: string,
+  ): Promise<PaginatedResponse<ProviderModel>> {
+    const pagination = parsePagination(limit, cursor, 20);
+    return this.modelsService.getPage({ status, mode, provider, ...pagination });
   }
 
   @Get(":id")

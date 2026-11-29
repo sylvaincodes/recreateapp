@@ -24,6 +24,7 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "node prisma/seed.mjs",
+    "prisma:seed:kie-v2v": "node prisma/seed-kie-v2v.mjs",
     "prisma:studio": "prisma studio"
   },
   "dependencies": {

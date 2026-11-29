@@ -1,33 +1,83 @@
 import { Injectable, NotFoundException, BadRequestException } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service.js";
 import {
-  CreateModelInput,
-  UpdateModelInput,
-  ProviderModelResponse,
+  isProviderKey,
+  type CreateModelInput,
+  type PaginatedResponse,
+  type ProviderModel,
+  type UpdateModelInput,
 } from "@repo/shared";
+import { toCursorPage } from "../common/pagination.js";
+
+interface GetModelsParams {
+  status?: string;
+  mode?: string;
+  provider?: string;
+  limit?: number;
+  cursor?: string;
+}
 
 @Injectable()
 export class ModelsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async getAll(params?: { status?: string; mode?: string }) {
-    const status = params?.status?.toUpperCase();
+  private whereFor({
+    status,
+    mode,
+    provider,
+  }: GetModelsParams): Prisma.ModelWhereInput {
+    const normalizedStatus = status?.toUpperCase();
+    const where: Prisma.ModelWhereInput = {};
+
+    if (normalizedStatus === "ACTIVE") {
+      where.isActive = true;
+    } else if (normalizedStatus === "INACTIVE") {
+      where.isActive = false;
+    }
+
+    if (mode) {
+      where.capabilities = { path: ["mode"], equals: mode };
+    }
+
+    const normalizedProvider = provider?.toUpperCase();
+    if (normalizedProvider && !isProviderKey(normalizedProvider)) {
+      throw new BadRequestException("Invalid provider filter");
+    }
+    if (normalizedProvider) {
+      where.providerKey = normalizedProvider;
+    }
+
+    return where;
+  }
+
+  async getAll(params?: GetModelsParams): Promise<ProviderModel[]> {
     const models = await this.prisma.model.findMany({
-      where:
-        status === "ACTIVE"
-          ? { isActive: true }
-          : status === "INACTIVE"
-            ? { isActive: false }
-            : undefined,
+      where: this.whereFor(params ?? {}),
       orderBy: { createdAt: "desc" },
     });
+    return models as unknown as ProviderModel[];
+  }
 
-    if (!params?.mode) return models;
+  async getPage({
+    status,
+    mode,
+    provider,
+    limit = 20,
+    cursor,
+  }: GetModelsParams = {}): Promise<PaginatedResponse<ProviderModel>> {
+    const rows = await this.prisma.model.findMany({
+      where: this.whereFor({ status, mode, provider }),
+      orderBy: { createdAt: "desc" },
+      take: limit + 1,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
 
-    return models.filter(
-      (model) =>
-        (model.capabilities as { mode?: string } | null)?.mode === params.mode,
-    );
+    const page = toCursorPage(rows, limit);
+    return {
+      items: page.items as unknown as ProviderModel[],
+      nextCursor: page.nextCursor,
+    };
   }
 
   async getById(id: string) {

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react"
 import {
+  DEFAULT_PROVIDER_DAILY_CAP_MICROS,
   providerConfigUpdateSchema,
   providerLabel,
   type ProviderConfigResponse,
@@ -42,6 +43,7 @@ export function ProvidersManager() {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [saving, setSaving] = useState<ProviderKey | null>(null)
+  const [toggling, setToggling] = useState<ProviderKey | null>(null)
   const [rowErrors, setRowErrors] = useState<Partial<Record<ProviderKey, string>>>({})
   const [saved, setSaved] = useState<ProviderKey | null>(null)
 
@@ -87,6 +89,62 @@ export function ProvidersManager() {
         row.config.provider === provider ? { ...row, ...patch } : row,
       ),
     )
+  }
+
+  async function toggleEnabled(provider: ProviderKey) {
+    if (saving === provider || toggling === provider) return
+
+    const previousRow = rows.find((item) => item.config.provider === provider)
+    if (!previousRow) return
+
+    const enabling = !previousRow.enabled
+    const parsedCap = usdToMicros(previousRow.capUsd)
+    const dailySpendCapMicros =
+      enabling && !(parsedCap > 0) ? DEFAULT_PROVIDER_DAILY_CAP_MICROS : parsedCap
+    const parsed = providerConfigUpdateSchema.safeParse({
+      enabled: enabling,
+      dailySpendCapMicros,
+      disabledReason: enabling ? null : previousRow.disabledReason.trim() || null,
+    })
+    if (!parsed.success) {
+      setRowErrors((current) => ({
+        ...current,
+        [provider]:
+          parsed.error.issues[0]?.message ?? "Invalid provider settings.",
+      }))
+      return
+    }
+
+    setSaved(null)
+    setRowErrors((current) => ({ ...current, [provider]: undefined }))
+    setToggling(provider)
+    setRows((current) =>
+      current.map((item) =>
+        item.config.provider === provider ? { ...item, enabled: enabling } : item,
+      ),
+    )
+
+    try {
+      const updated = await api.admin.providers.update(provider, parsed.data)
+      setRows((current) =>
+        current.map((item) =>
+          item.config.provider === provider ? toRowState(updated) : item,
+        ),
+      )
+    } catch (error: unknown) {
+      setRows((current) =>
+        current.map((item) =>
+          item.config.provider === provider ? previousRow : item,
+        ),
+      )
+      setRowErrors((current) => ({
+        ...current,
+        [provider]:
+          error instanceof ApiError ? error.message : "Could not update provider.",
+      }))
+    } finally {
+      setToggling(null)
+    }
   }
 
   async function saveRow(provider: ProviderKey) {
@@ -185,10 +243,9 @@ export function ProvidersManager() {
                         role="switch"
                         aria-checked={row.enabled}
                         aria-label={`Enable ${label}`}
-                        onClick={() =>
-                          updateRow(provider, { enabled: !row.enabled })
-                        }
-                        className={`relative h-6 w-11 rounded-full transition-colors ${
+                        disabled={toggling === provider || saving === provider}
+                        onClick={() => void toggleEnabled(provider)}
+                        className={`relative h-6 w-11 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                           row.enabled ? "bg-accent" : "bg-surface-2 border border-line-strong"
                         }`}
                       >
@@ -248,7 +305,7 @@ export function ProvidersManager() {
                       <button
                         type="button"
                         onClick={() => void saveRow(provider)}
-                        disabled={!rowDirty || saving === provider}
+                        disabled={!rowDirty || saving === provider || toggling === provider}
                         className="rounded-full bg-accent px-4 py-2 text-xs font-semibold text-black transition-colors hover:bg-accent-dim disabled:opacity-40"
                       >
                         {saving === provider ? "Saving…" : "Save"}

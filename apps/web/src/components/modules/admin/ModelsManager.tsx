@@ -1,19 +1,24 @@
 "use client"
 
-import { useEffect, useState, type FormEvent } from "react"
+import { useCallback, useEffect, useState, type FormEvent } from "react"
 import { Pencil, Plus, RefreshCw, X, Trash2, Clock } from "lucide-react"
-import type {
-  CreatePriceInput,
-  CreateProviderModelInput,
-  ModelCapabilities,
-  ModelPrice,
-  ModelPricingType,
-  ModelBillingBasis,
-  ProviderModel,
-  TemplateMode,
-  UpdatePriceInput,
+import {
+  PROVIDER_KEYS,
+  providerLabel,
+  type CreatePriceInput,
+  type CreateProviderModelInput,
+  type ModelCapabilities,
+  type ModelPrice,
+  type ModelPricingType,
+  type ModelBillingBasis,
+  type ProviderKey,
+  type ProviderModel,
+  type TemplateMode,
+  type UpdatePriceInput,
 } from "@repo/shared"
+import { Pagination } from "@/components/ui"
 import { ApiError, api } from "@/lib/api"
+import { useCursorPagination } from "@/lib/use-cursor-pagination"
 import { normalizeProviderKey } from "./provider-key"
 import { useId, useRef } from "react"
 import { createPortal } from "react-dom"
@@ -160,8 +165,24 @@ function toFormState(model: ProviderModel): ModelFormState {
 }
 
 export function ModelsManager() {
-  const [models, setModels] = useState<ProviderModel[]>([])
-  const [loading, setLoading] = useState(true)
+  const [providerFilter, setProviderFilter] = useState<ProviderKey | "ALL">(
+    "ALL",
+  )
+  const fetchModels = useCallback(
+    ({ cursor, limit }: { cursor?: string; limit: number }) =>
+      api.admin.models.getPage({
+        cursor,
+        limit,
+        ...(providerFilter === "ALL" ? {} : { provider: providerFilter }),
+      }),
+    [providerFilter],
+  )
+  const models = useCursorPagination<ProviderModel>({
+    fetchPage: fetchModels,
+    pageSize: 10,
+    queryKey: providerFilter,
+  })
+
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [formError, setFormError] = useState<string | null>(null)
@@ -181,21 +202,13 @@ export function ModelsManager() {
   const [priceForm, setPriceForm] = useState<PriceFormState>(EMPTY_PRICE_FORM)
 
   const selectedModelName =
-    priceModelId && models.find((m) => m.id === priceModelId)?.displayName
+    priceModelId && models.items.find((m) => m.id === priceModelId)?.displayName
 
-  const loadModels = async () => {
-    setLoading(true)
-    setError(null)
-    try {
-      setModels(await api.admin.models.getAll())
-    } catch (err) {
-      setError(
-        err instanceof ApiError ? err.message : "Could not load provider models.",
-      )
-    }     finally {
-      setLoading(false)
-    }
-  }
+  const loadError = models.error
+    ? models.error instanceof ApiError
+      ? models.error.message
+      : "Could not load provider models."
+    : error
 
   const loadPricing = async (modelId: string) => {
     setPricesLoading(true)
@@ -317,32 +330,6 @@ export function ModelsManager() {
     setShowPriceForm(true)
   }
 
-  useEffect(() => {
-    let cancelled = false
-
-    api.admin.models
-      .getAll()
-      .then((data) => {
-        if (!cancelled) setModels(data)
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(
-            err instanceof ApiError
-              ? err.message
-              : "Could not load provider models.",
-          )
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
   const updateField = <K extends keyof ModelFormState>(
     key: K,
     value: ModelFormState[K],
@@ -460,7 +447,7 @@ export function ModelsManager() {
       }
 
       closeForm()
-      await loadModels()
+      models.refresh()
     } catch (err) {
       setFormError(
         err instanceof ApiError
@@ -477,12 +464,10 @@ export function ModelsManager() {
   const toggleStatus = async (model: ProviderModel) => {
     setError(null)
     try {
-      const updated = await api.admin.models.update(model.id, {
+      await api.admin.models.update(model.id, {
         isActive: !model.isActive,
       })
-      setModels((current) =>
-        current.map((item) => (item.id === updated.id ? updated : item)),
-      )
+      models.refresh()
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Could not update model status.",
@@ -501,8 +486,9 @@ export function ModelsManager() {
             Video Models
           </h1>
           <p className="mt-2 max-w-2xl text-sm text-muted">
-            Register Fal models and describe how their request fields map to
-            template inputs. Only active models can be selected for templates.
+            Register Fal and Kie models and describe how their request fields
+            map to template inputs. Only active models can be selected for
+            templates.
           </p>
         </div>
 
@@ -515,9 +501,9 @@ export function ModelsManager() {
         </button>
       </div>
 
-      {error && (
+      {loadError && (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
-          {error}
+          {loadError}
         </div>
       )}
 
@@ -852,22 +838,45 @@ export function ModelsManager() {
       )}
 
       <div className="overflow-hidden rounded-2xl border border-line bg-surface">
-        <div className="flex items-center justify-between border-b border-line px-5 py-4">
+        <div className="flex flex-col gap-3 border-b border-line px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <p className="font-mono text-xs uppercase tracking-wider text-muted">
-            {models.length} registered {models.length === 1 ? "model" : "models"}
+            {models.items.length} {models.items.length === 1 ? "model" : "models"} on this page
           </p>
-          <button
-            onClick={() => void loadModels()}
-            className="inline-flex items-center gap-2 text-xs text-muted transition-colors hover:text-foreground"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <label
+              htmlFor="model-provider-filter"
+              className="font-mono text-[11px] uppercase tracking-wider text-muted"
+            >
+              Provider
+            </label>
+            <select
+              id="model-provider-filter"
+              value={providerFilter}
+              onChange={(event) =>
+                setProviderFilter(event.target.value as ProviderKey | "ALL")
+              }
+              className="rounded-lg border border-line-strong bg-base px-2 py-1 font-mono text-xs text-foreground"
+            >
+              <option value="ALL">All providers</option>
+              {PROVIDER_KEYS.map((provider) => (
+                <option key={provider} value={provider}>
+                  {providerLabel(provider)}
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={models.refresh}
+              className="inline-flex items-center gap-2 text-xs text-muted transition-colors hover:text-foreground"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${models.loading ? "animate-spin" : ""}`} />
+              Refresh
+            </button>
+          </div>
         </div>
 
-        {loading ? (
+        {models.loading && models.items.length === 0 ? (
           <p className="px-5 py-10 text-sm text-muted">Loading models...</p>
-        ) : models.length === 0 ? (
+        ) : models.items.length === 0 ? (
           <div className="px-5 py-12 text-center">
             <p className="font-display text-base font-semibold text-foreground">
               No provider models yet
@@ -878,20 +887,29 @@ export function ModelsManager() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-line text-left">
+            <table className="w-full table-fixed divide-y divide-line text-left">
+              <colgroup>
+                <col className="w-[25%]" />
+                <col className="w-[12%]" />
+                <col className="w-[13%]" />
+                <col className="w-[14%]" />
+                <col className="w-[10%]" />
+                <col className="w-[10%]" />
+                <col className="w-[16%]" />
+              </colgroup>
               <thead className="bg-surface-2/60 font-mono text-[11px] uppercase tracking-wider text-muted">
                 <tr>
-                  <th className="px-5 py-3">Model</th>
-                  <th className="px-5 py-3">Mode</th>
-                  <th className="px-5 py-3">Video field</th>
-                  <th className="px-5 py-3">Options</th>
-                  <th className="px-5 py-3">Status</th>
-                  <th className="px-5 py-3">Pricing</th>
-                  <th className="px-5 py-3 text-right">Actions</th>
+                  <th className="px-3 py-3">Model</th>
+                  <th className="px-3 py-3">Mode</th>
+                  <th className="px-3 py-3">Video field</th>
+                  <th className="px-3 py-3">Options</th>
+                  <th className="px-3 py-3">Status</th>
+                  <th className="px-3 py-3">Pricing</th>
+                  <th className="px-3 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line text-sm">
-                {models.map((model) => {
+                {models.items.map((model) => {
                   const capabilities = capabilitiesOf(model)
                   const aspectRatios = capabilities.aspectRatios ?? []
                   const resolutions = capabilities.resolutions ?? []
@@ -906,29 +924,47 @@ export function ModelsManager() {
                       key={model.id}
                       className="transition-colors hover:bg-surface-2/40"
                     >
-                      <td className="px-5 py-4">
-                        <p className="font-display font-semibold text-foreground">
-                          {model.displayName}
-                        </p>
-                        <p className="mt-0.5 max-w-md truncate font-mono text-[11px] text-faint">
+                      <td className="px-3 py-4">
+                        <div className="flex items-center gap-2">
+                          <p
+                            className="min-w-0 truncate font-display font-semibold text-foreground"
+                            title={model.displayName}
+                          >
+                            {model.displayName}
+                          </p>
+                          <span className="shrink-0 rounded border border-line px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-faint">
+                            {model.providerKey}
+                          </span>
+                        </div>
+                        <p
+                          className="mt-0.5 truncate font-mono text-[11px] text-faint"
+                          title={model.modelId}
+                        >
                           {model.modelId}
                         </p>
                       </td>
-                      <td className="px-5 py-4 font-mono text-[11px] text-muted">
-                        {capabilities.mode ?? "-"}
+                      <td className="px-3 py-4 font-mono text-[11px] text-muted">
+                        <span className="block truncate" title={capabilities.mode ?? undefined}>
+                          {capabilities.mode ?? "-"}
+                        </span>
                       </td>
-                      <td className="px-5 py-4 font-mono text-xs text-muted">
-                        {capabilities.sourceVideoField || "-"}
-                        {capabilities.sourceVideoIsArray ? "[]" : ""}
+                      <td className="px-3 py-4 font-mono text-xs text-muted">
+                        <span
+                          className="block truncate"
+                          title={`${capabilities.sourceVideoField || "-"}${capabilities.sourceVideoIsArray ? "[]" : ""}`}
+                        >
+                          {capabilities.sourceVideoField || "-"}
+                          {capabilities.sourceVideoIsArray ? "[]" : ""}
+                        </span>
                       </td>
-                      <td className="px-5 py-4">
-                         <OptionsCell
-    aspectRatios={aspectRatios}
-    resolutions={resolutions}
-    durations={durations}
-  />
+                      <td className="px-3 py-4">
+                        <OptionsCell
+                          aspectRatios={aspectRatios}
+                          resolutions={resolutions}
+                          durations={durations}
+                        />
                       </td>
-                      <td className="px-5 py-4">
+                      <td className="px-3 py-4">
                         <button
                           onClick={() => void toggleStatus(model)}
                           className={`rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider transition-colors ${
@@ -940,26 +976,28 @@ export function ModelsManager() {
                           {model.isActive ? "ACTIVE" : "INACTIVE"}
                         </button>
                       </td>
-                      <td className="px-5 py-4">
+                      <td className="px-3 py-4">
                         <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider transition-colors ${pricingBadgeClass}`}>
                           {modelPrices.length} variant(s)
                         </span>
                       </td>
-                      <td className="px-5 py-4 text-right">
-                        <button
-                          onClick={() => openEdit(model)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-muted transition-colors hover:border-line-strong hover:text-foreground"
-                        >
-                          <Pencil className="h-3 w-3" />
-                          Edit
-                        </button>
-                        <button
-                          onClick={() => openPricing(model)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-accent/40 px-3 py-1.5 text-xs font-medium text-accent transition-colors hover:border-accent hover:text-black"
-                        >
-                          <Clock className="h-3 w-3" />
-                          Pricing
-                        </button>
+                      <td className="px-3 py-4 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            onClick={() => openEdit(model)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2 py-1.5 text-xs font-medium text-muted transition-colors hover:border-line-strong hover:text-foreground"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            Edit
+                          </button>
+                          <button
+                            onClick={() => openPricing(model)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-accent/40 px-2 py-1.5 text-xs font-medium text-accent transition-colors hover:border-accent hover:text-black"
+                          >
+                            <Clock className="h-3 w-3" />
+                            Pricing
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   )
@@ -970,14 +1008,23 @@ export function ModelsManager() {
         )}
       </div>
 
+      <Pagination
+        page={models.page}
+        hasPrevious={models.hasPrevious}
+        hasNext={models.hasNext}
+        loading={models.loading}
+        onPrevious={models.previous}
+        onNext={models.next}
+      />
+
       {/* Pricing warning for active models without pricing */}
-      {models.length > 0 && (
+      {models.items.length > 0 && (
         <div className="mt-6 overflow-hidden rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3">
           <p className="font-mono text-xs font-semibold uppercase tracking-wider text-red-400">
             Pricing warnings
           </p>
           <ul className="mt-1 space-y-1 text-sm text-red-300">
-            {models
+            {models.items
               .filter((m) => m.isActive)
               .filter(
                 (m) =>

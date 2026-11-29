@@ -4,6 +4,9 @@ import type { ProviderKey } from "./video/providers/provider-key.js";
 export const PROVIDER_UNAVAILABLE_MESSAGE =
   "This provider is temporarily unavailable. Please try again later.";
 
+/** Fallback daily spend cap used when an enabled provider has no positive cap. */
+export const DEFAULT_PROVIDER_DAILY_CAP_MICROS = 100_000_000;
+
 export const RESERVATION_STATES = ["RESERVED", "SETTLED", "RELEASED"] as const;
 export const reservationStateSchema = z.enum(RESERVATION_STATES);
 export type ReservationState = (typeof RESERVATION_STATES)[number];

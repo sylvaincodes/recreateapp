@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import type { ProviderConfigResponse } from "@repo/shared"
+import {
+  DEFAULT_PROVIDER_DAILY_CAP_MICROS,
+  type ProviderConfigResponse,
+  type ProviderConfigUpdateInput,
+  type ProviderKey,
+} from "@repo/shared"
+import { ApiError } from "@/lib/api"
 import { ProvidersManager } from "./ProvidersManager"
 
 const { getAll, update } = vi.hoisted(() => ({
@@ -11,8 +17,13 @@ const { getAll, update } = vi.hoisted(() => ({
 
 vi.mock("@/lib/api", () => {
   class ApiError extends Error {
-    status = 500
+    status: number
     issues: unknown[] = []
+
+    constructor(status: number, message?: string) {
+      super(message ?? `API error: ${status}`)
+      this.status = status
+    }
   }
   return {
     ApiError,
@@ -46,17 +57,22 @@ const kie: ProviderConfigResponse = {
   spentTodayMicros: 0,
 }
 
+const configs: Record<ProviderKey, ProviderConfigResponse> = { FAL: fal, KIE: kie }
+
 describe("ProvidersManager", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     getAll.mockResolvedValue([fal, kie])
-    update.mockResolvedValue({
-      ...fal,
-      provider: "KIE",
-      enabled: true,
-      dailySpendCapMicros: 25_500_000,
-      disabledReason: null,
-    })
+    update.mockImplementation(
+      async (provider: ProviderKey, input: ProviderConfigUpdateInput) => ({
+        ...configs[provider],
+        ...input,
+        disabledAt: input.enabled
+          ? null
+          : (configs[provider].disabledAt ?? "2026-11-29T00:00:00.000Z"),
+        updatedAt: "2026-11-29T00:00:00.000Z",
+      }),
+    )
   })
 
   it("renders one row per provider with switch, cap, spend and reason", async () => {
@@ -76,26 +92,77 @@ describe("ProvidersManager", () => {
     expect(screen.getAllByRole("row")).toHaveLength(3)
   })
 
-  it("validates with the shared schema and sends micros on save", async () => {
+  it("enables a zero-cap provider immediately with the default cap", async () => {
     const user = userEvent.setup()
     render(<ProvidersManager />)
 
     const kieSwitch = await screen.findByRole("switch", { name: "Enable Kie" })
     await user.click(kieSwitch)
-    const capInput = screen.getByLabelText("Kie daily cap")
-    await user.clear(capInput)
-    await user.type(capInput, "25.50")
-    const reasonInput = screen.getByLabelText("Kie disabled reason")
-    await user.clear(reasonInput)
-
-    const row = kieSwitch.closest("tr") as HTMLElement
-    await user.click(within(row).getByRole("button", { name: "Save" }))
 
     await waitFor(() => {
       expect(update).toHaveBeenCalledWith("KIE", {
         enabled: true,
-        dailySpendCapMicros: 25_500_000,
+        dailySpendCapMicros: DEFAULT_PROVIDER_DAILY_CAP_MICROS,
         disabledReason: null,
+      })
+    })
+    expect(kieSwitch).toHaveAttribute("aria-checked", "true")
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(await screen.findByLabelText("Kie daily cap")).toHaveValue(100)
+  })
+
+  it("rolls back the switch and shows an error when the immediate update fails", async () => {
+    const user = userEvent.setup()
+    update.mockRejectedValueOnce(new ApiError(500, "Provider is offline"))
+    render(<ProvidersManager />)
+
+    const kieSwitch = await screen.findByRole("switch", { name: "Enable Kie" })
+    await user.click(kieSwitch)
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Provider is offline")
+    await waitFor(() => {
+      expect(kieSwitch).toHaveAttribute("aria-checked", "false")
+    })
+  })
+
+  it("sends the current cap and trimmed reason when disabling", async () => {
+    const user = userEvent.setup()
+    render(<ProvidersManager />)
+
+    const falSwitch = await screen.findByRole("switch", { name: "Enable Fal" })
+    await user.type(screen.getByLabelText("Fal disabled reason"), "  Maintenance  ")
+    await user.click(falSwitch)
+
+    await waitFor(() => {
+      expect(update).toHaveBeenCalledWith("FAL", {
+        enabled: false,
+        dailySpendCapMicros: 100_000_000,
+        disabledReason: "Maintenance",
+      })
+    })
+    expect(falSwitch).toHaveAttribute("aria-checked", "false")
+  })
+
+  it("validates with the shared schema and sends micros on save", async () => {
+    const user = userEvent.setup()
+    render(<ProvidersManager />)
+
+    await screen.findByRole("switch", { name: "Enable Fal" })
+    const capInput = screen.getByLabelText("Fal daily cap")
+    await user.clear(capInput)
+    await user.type(capInput, "25.50")
+    const reasonInput = screen.getByLabelText("Fal disabled reason")
+    await user.clear(reasonInput)
+    await user.type(reasonInput, "Cost control")
+
+    const row = capInput.closest("tr") as HTMLElement
+    await user.click(within(row).getByRole("button", { name: "Save" }))
+
+    await waitFor(() => {
+      expect(update).toHaveBeenCalledWith("FAL", {
+        enabled: true,
+        dailySpendCapMicros: 25_500_000,
+        disabledReason: "Cost control",
       })
     })
   })
