@@ -302,14 +302,29 @@ export function ProvidersManager() {
                       )}
                     </td>
                     <td className="px-6 py-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => void saveRow(provider)}
-                        disabled={!rowDirty || saving === provider || toggling === provider}
-                        className="rounded-full bg-accent px-4 py-2 text-xs font-semibold text-black transition-colors hover:bg-accent-dim disabled:opacity-40"
-                      >
-                        {saving === provider ? "Saving…" : "Save"}
-                      </button>
+                      <div className="flex flex-wrap items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          aria-label={`${row.enabled ? "Disable" : "Enable"} ${label}`}
+                          onClick={() => void toggleEnabled(provider)}
+                          disabled={toggling === provider || saving === provider}
+                          className="rounded-full border border-line-strong px-4 py-2 text-xs font-semibold text-foreground transition-colors hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          {toggling === provider
+                            ? "Updating…"
+                            : row.enabled
+                              ? "Disable"
+                              : "Enable"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void saveRow(provider)}
+                          disabled={!rowDirty || saving === provider || toggling === provider}
+                          className="rounded-full bg-accent px-4 py-2 text-xs font-semibold text-black transition-colors hover:bg-accent-dim disabled:opacity-40"
+                        >
+                          {saving === provider ? "Saving…" : "Save"}
+                        </button>
+                      </div>
                       {saved === provider && (
                         <p className="mt-1 text-[10px] text-accent">Saved</p>
                       )}

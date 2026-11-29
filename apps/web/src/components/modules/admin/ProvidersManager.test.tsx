@@ -111,6 +111,25 @@ describe("ProvidersManager", () => {
     expect(await screen.findByLabelText("Kie daily cap")).toHaveValue(100)
   })
 
+  it("toggles a provider from the labeled Enable/Disable action button", async () => {
+    const user = userEvent.setup()
+    render(<ProvidersManager />)
+
+    const enableButton = await screen.findByRole("button", { name: "Enable Kie" })
+    await user.click(enableButton)
+
+    await waitFor(() => {
+      expect(update).toHaveBeenCalledWith("KIE", {
+        enabled: true,
+        dailySpendCapMicros: DEFAULT_PROVIDER_DAILY_CAP_MICROS,
+        disabledReason: null,
+      })
+    })
+    expect(
+      await screen.findByRole("button", { name: "Disable Kie" }),
+    ).toBeInTheDocument()
+  })
+
   it("rolls back the switch and shows an error when the immediate update fails", async () => {
     const user = userEvent.setup()
     update.mockRejectedValueOnce(new ApiError(500, "Provider is offline"))
