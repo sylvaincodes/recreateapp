@@ -42,7 +42,7 @@ model Profile {
 // ============================================================================
 model Model {
   id            String   @id @default(uuid())
-  providerKey   String
+  providerKey   ProviderKey
   modelId       String
   displayName   String
   capabilities  Json
@@ -56,6 +56,14 @@ model Model {
   generations   Generation[]
 
   @@unique([providerKey, modelId])
+}
+
+// ============================================================================
+// ProviderKey — supported video generation providers
+// ============================================================================
+enum ProviderKey {
+  FAL
+  KIE
 }
 
 // ============================================================================
@@ -511,7 +519,7 @@ model Generation {
   model          Model?   @relation(fields: [modelId], references: [id], onDelete: Cascade)
   status         GenerationStatus @default(QUEUED)
   watermarked    Boolean  @default(false)
-  providerKey    String
+  providerKey    ProviderKey
   providerRequestId String?   @unique
   creditsReserved Int    @default(0)
   creditsSpent    Int    @default(0)
