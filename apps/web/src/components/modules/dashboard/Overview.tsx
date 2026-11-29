@@ -31,6 +31,7 @@ function templateName(template: AdminTemplate) {
 
 function templatePoster(template: AdminTemplate) {
   return (
+    template.activeVersion?.posterUrl ||
     template.activeVersion?.settingsJson?.posterUrl ||
     "/Edit_image_removing_phone_8a471e64.jpg"
   )

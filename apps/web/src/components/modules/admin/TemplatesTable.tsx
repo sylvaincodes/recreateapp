@@ -172,6 +172,7 @@ export function TemplatesTable({
               {templates.map((t) => {
                 const version = t.activeVersion
                 const poster =
+                  version?.posterUrl ||
                   version?.settingsJson?.posterUrl ||
                   "/Edit_image_removing_phone_8a471e64.jpg"
                 const inputSchema = version?.inputSchemaJson

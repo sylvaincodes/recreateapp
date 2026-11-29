@@ -21,6 +21,7 @@ documentation and rotate any credential that has ever been committed.
 | `R2_PUBLIC_BUCKET` | For uploads | Bucket name read by the storage service |
 | `R2_PUBLIC_URL` | For uploads | Public base URL read by the storage service |
 | `FAL_KEY` | For generations | fal.ai API key |
+| `KIE_KEY` | For KIE generations | KIE API key used as the Bearer token; never stored in `ProviderConfig` |
 | `STRIPE_SECRET_KEY` | Yes | Stripe secret key; the API env schema requires it and provider construction fails without it |
 | `STRIPE_WEBHOOK_SECRET` | For webhooks | Stripe webhook signing secret |
 | `FFMPEG_PATH` | For watermarking | Path to the ffmpeg binary; defaults to `ffmpeg` on PATH |
@@ -40,6 +41,7 @@ on invalid configuration. `DIRECT_URL` is used by Prisma CLI, not by the running
 | --- | --- | --- |
 | `DATABASE_URL` | Yes | Neon PostgreSQL connection string |
 | `FAL_KEY` | Yes | fal.ai API key |
+| `KIE_KEY` | For KIE generations | KIE API key used as the Bearer token |
 | `QSTASH_URL` | Yes | QStash API base URL |
 | `QSTASH_TOKEN` | Yes | QStash publish token |
 | `QSTASH_CURRENT_SIGNING_KEY` | Yes for webhook verification | Current QStash signing key |

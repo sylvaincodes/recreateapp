@@ -30,8 +30,9 @@ Each app reads its own `.env` from its working directory. Do not assume the root
 | Worker | `apps/worker/.env` | see [ENVIRONMENT.md](./ENVIRONMENT.md) |
 | Web | `apps/web/.env.local` | root `.env.example` documents shared values |
 
-At minimum, all services need the same `DATABASE_URL` and `FAL_KEY`. The API and web need
-matching Neon Auth configuration. See [ENVIRONMENT.md](./ENVIRONMENT.md) for the full list.
+At minimum, all services need the same `DATABASE_URL`, `FAL_KEY`, and `KIE_KEY` (the KIE key
+is required only when the KIE provider is enabled). The API and web need matching Neon Auth
+configuration. See [ENVIRONMENT.md](./ENVIRONMENT.md) for the full list.
 
 > Security: the repository's existing `.env.example` and `apps/worker/.env` have contained
 > live-looking credentials. Rotate those credentials and replace them with placeholders.

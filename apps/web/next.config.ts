@@ -16,6 +16,15 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  images: {
+    remotePatterns: [
+      {
+        protocol: "https",
+        hostname: "pub-158c5ebf4e144b0bb0f2969a3862485e.r2.dev",
+        pathname: "/**",
+      },
+    ],
+  },
   transpilePackages: ["@repo/shared"],
 };
 

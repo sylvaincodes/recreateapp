@@ -1,6 +1,7 @@
 import { fal } from "@fal-ai/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FalVideoAdapter } from "./fal-video.adapter.js";
+import { KieVideoAdapter } from "./kie-video.adapter.js";
 import { MockVideoAdapter } from "./mock-video.adapter.js";
 import { VideoProviderError } from "./provider-error.js";
 import type { SubmitVideoInput, VideoProvider } from "./types.js";
@@ -19,6 +20,13 @@ vi.mock("@fal-ai/client", () => ({
 const falSubmit = fal.queue.submit as unknown as ReturnType<typeof vi.fn>;
 const falStatus = fal.queue.status as unknown as ReturnType<typeof vi.fn>;
 const falResult = fal.queue.result as unknown as ReturnType<typeof vi.fn>;
+
+const kieFetch = vi.fn();
+vi.stubGlobal("fetch", kieFetch);
+
+function kieResponse(body: unknown): Response {
+  return { ok: true, status: 200, json: async () => body } as Response;
+}
 
 const input: SubmitVideoInput = {
   providerKey: "FAL",
@@ -56,6 +64,7 @@ const input: SubmitVideoInput = {
 
 const secretMarkers = [
   "fal_key_secret",
+  "kie_key_secret",
   "https://user.example.com/photo.jpg",
   "private prompt text",
 ];
@@ -100,6 +109,42 @@ const adapterCases: AdapterCase[] = [
     createFailing: () => {
       falSubmit.mockRejectedValue(new Error(`failed: ${secretMarkers.join(" ")}`));
       return new FalVideoAdapter("fal_key_secret");
+    },
+  },
+  {
+    name: "KieVideoAdapter",
+    create: () => {
+      kieFetch.mockImplementation(async (url: string) =>
+        String(url).includes("createTask")
+          ? kieResponse({ code: 200, data: { taskId: "req-1" } })
+          : kieResponse({
+              code: 200,
+              data: {
+                state: "success",
+                resultJson: JSON.stringify({
+                  resultUrls: ["https://out.example.com/video.mp4"],
+                }),
+              },
+            }),
+      );
+      return new KieVideoAdapter({
+        credentials: "kie_key_secret",
+        providerKey: "KIE",
+      });
+    },
+    createAmbiguous: () => {
+      kieFetch.mockResolvedValue(kieResponse({ code: 200, data: {} }));
+      return new KieVideoAdapter({
+        credentials: "kie_key_secret",
+        providerKey: "KIE",
+      });
+    },
+    createFailing: () => {
+      kieFetch.mockRejectedValue(new Error(`failed: ${secretMarkers.join(" ")}`));
+      return new KieVideoAdapter({
+        credentials: "kie_key_secret",
+        providerKey: "KIE",
+      });
     },
   },
 ];

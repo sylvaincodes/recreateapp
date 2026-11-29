@@ -18,6 +18,7 @@ export const envSchema = z.object({
   WEB_ORIGIN: z.string().url("WEB_ORIGIN must be a valid origin (e.g. http://localhost:3000)"),
   NODE_ENV: z.string().default("development"),
   FAL_KEY: optionalEnv,
+  KIE_KEY: optionalEnv,
   UPSTASH_EMAIL: optionalEnv,
   UPSTASH_API_KEY: optionalEnv,
   UPSTASH_REDIS_REST_URL: optionalEnv,
