@@ -11,6 +11,8 @@ describe("template form errors", () => {
   it("maps fields to their step", () => {
     expect(stepForField("name")).toBe(1)
     expect(stepForField("previewAssetId")).toBe(1)
+    expect(stepForField("posterAssetId")).toBe(1)
+    expect(stepForField("referenceVideoDurationSec")).toBe(1)
     expect(stepForField("modelId")).toBe(2)
     expect(stepForField("promptTemplate")).toBe(3)
     expect(stepForField("inputs.0.key")).toBe(3)

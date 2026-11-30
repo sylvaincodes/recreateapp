@@ -495,6 +495,7 @@ model TemplateVersion {
   description       String?
   aspectRatio       String
   durationSec       Int
+  referenceVideoDurationSec Int?
   resolution        String
   modelId           String
   model             Model    @relation(fields: [modelId], references: [id], onDelete: Cascade)

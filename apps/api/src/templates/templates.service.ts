@@ -9,7 +9,9 @@ import { Prisma, type TemplateStatus } from "@prisma/client";
 import {
   isReservedSlug,
   normalizeSlug,
+  referenceVideoSecondsFromVersion,
   resolvePricingSnapshot,
+  resolveTemplatePricingContext,
   suggestSlug,
   validateTemplateBindings,
   type AdminTemplate,
@@ -113,6 +115,11 @@ export class TemplatesService {
     ]);
 
     const prices = Array.isArray(model.prices) ? model.prices : [];
+    const pricingContext = resolveTemplatePricingContext({
+      capabilities: model.capabilities as ModelCapabilities,
+      previewAssetId: dto.previewAssetId,
+      referenceVideoDurationSec: dto.referenceVideoDurationSec,
+    });
 
     const pricingSnapshot = resolvePricingSnapshot({
       modelId: dto.modelId,
@@ -125,6 +132,8 @@ export class TemplatesService {
       audio: undefined,
       durationSeconds: dto.durationSeconds,
       creditCostOverride: undefined,
+      hasReferenceVideo: pricingContext.hasReferenceVideo,
+      referenceVideoSeconds: pricingContext.referenceVideoSeconds,
     });
 
     let templateId: string;
@@ -151,6 +160,7 @@ export class TemplatesService {
             modelId: dto.modelId,
             promptTemplate: dto.promptTemplate,
             negativePrompt: dto.negativePrompt,
+            referenceVideoDurationSec: dto.referenceVideoDurationSec ?? null,
             modelParams: {},
             creditTier: (dto.creditTier ?? "STANDARD") as CreditTierName,
             creditCostOverride: dto.creditCostOverride ?? null,
@@ -467,6 +477,9 @@ export class TemplatesService {
               ...(dto.posterAssetId !== undefined
                 ? { posterAssetId: dto.posterAssetId || null }
                 : {}),
+              ...(dto.referenceVideoDurationSec !== undefined
+                ? { referenceVideoDurationSec: dto.referenceVideoDurationSec }
+                : {}),
             },
           });
 
@@ -559,6 +572,12 @@ export class TemplatesService {
     const prices = Array.isArray(draftVersionWithPrices?.prices)
       ? draftVersionWithPrices.prices
       : [];
+    const pricingContext = resolveTemplatePricingContext({
+      capabilities: draftVersionWithPrices?.capabilities as ModelCapabilities,
+      previewAssetId: draftVersion.previewAssetId,
+      referenceVideoDurationSec: draftVersion.referenceVideoDurationSec,
+      modelParams: draftVersion.modelParams,
+    });
 
     const pricingSnapshot = resolvePricingSnapshot({
       modelId: draftVersion.modelId,
@@ -571,6 +590,8 @@ export class TemplatesService {
       audio: undefined,
       durationSeconds: draftVersion.durationSec,
       creditCostOverride: undefined,
+      hasReferenceVideo: pricingContext.hasReferenceVideo,
+      referenceVideoSeconds: pricingContext.referenceVideoSeconds,
     });
 
     await this.prisma.$transaction(async (tx) => {
@@ -681,6 +702,7 @@ export class TemplatesService {
           description: source.description,
           aspectRatio: source.aspectRatio,
           durationSec: source.durationSec,
+          referenceVideoDurationSec: source.referenceVideoDurationSec,
           resolution: source.resolution,
           modelId: source.modelId,
           promptTemplate: source.promptTemplate,
@@ -1023,6 +1045,10 @@ export class TemplatesService {
       promptTemplate: version.promptTemplate,
       negativePrompt: version.negativePrompt,
       modelParams: version.modelParams,
+      referenceVideoDurationSec: referenceVideoSecondsFromVersion({
+        referenceVideoDurationSec: version.referenceVideoDurationSec,
+        modelParams: version.modelParams,
+      }),
       settingsJson: {
         category: version.categoryId,
       },

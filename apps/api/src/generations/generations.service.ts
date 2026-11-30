@@ -12,6 +12,7 @@ import {
   compilePrompt,
   resolvePricingSnapshot,
   resolveReferenceImageLimits,
+  resolveTemplatePricingContext,
   validateReferenceImageMetadata,
   validateTemplateBindings,
   type ModelCapabilities,
@@ -139,6 +140,12 @@ export class GenerationsService {
     }
 
     const capabilities = model.capabilities as ModelCapabilities;
+    const pricingContext = resolveTemplatePricingContext({
+      capabilities,
+      previewAssetId: version.previewAssetId,
+      referenceVideoDurationSec: (version as any).referenceVideoDurationSec,
+      modelParams: (version as any).modelParams,
+    });
 
     // Validate bindings
     const { issues } = validateTemplateBindings(
@@ -188,6 +195,8 @@ export class GenerationsService {
       audio: undefined,
       durationSeconds: version.durationSec,
       creditCostOverride: version.creditCostOverride,
+      hasReferenceVideo: pricingContext.hasReferenceVideo,
+      referenceVideoSeconds: pricingContext.referenceVideoSeconds,
     });
 
     if (pricingSnapshot.providerCostMicros === 0 && pricingSnapshot.creditsCharged === 0 && version.accessLevel !== "FREE") {

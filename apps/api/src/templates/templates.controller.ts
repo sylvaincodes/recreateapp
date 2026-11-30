@@ -163,7 +163,7 @@ export class TemplatesController {
     if (!model) {
       return {
         status: "PRICING_NOT_CONFIGURED",
-        error: `Model ${modelId} not found`,
+        error: "Pricing is not configured for this template.",
       };
     }
 
@@ -180,12 +180,14 @@ export class TemplatesController {
       audio: settings.audio ?? undefined,
       durationSeconds: settings.duration!,
       creditCostOverride: undefined,
+      hasReferenceVideo: settings.hasReferenceVideo ?? false,
+      referenceVideoSeconds: settings.referenceVideoDurationSec ?? null,
     });
 
     if (snapshot.providerCostMicros === 0 && snapshot.creditsCharged === 0 && accessLevel !== "FREE") {
       return {
         status: "PRICING_NOT_CONFIGURED",
-        error: `Pricing is not configured for model ${model.displayName}`,
+        error: "Pricing is not configured for this template.",
       };
     }
 
@@ -203,6 +205,11 @@ export class TemplatesController {
       creditConversion: snapshot.creditsPerUsd,
       matchedPriceId: snapshot.matchedPriceId,
       matchedPriceVariantKey: snapshot.matchedPriceVariantKey,
+      hasReferenceVideo: snapshot.hasReferenceVideo,
+      referenceVideoSeconds: snapshot.referenceVideoSeconds,
+      billableInputSeconds: snapshot.billableInputSeconds,
+      billableOutputSeconds: snapshot.billableOutputSeconds,
+      matchedPricingRuleId: snapshot.matchedPricingRuleId,
     };
   }
 }

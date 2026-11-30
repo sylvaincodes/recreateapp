@@ -90,6 +90,40 @@ describe("KieVideoAdapter", () => {
     });
   });
 
+  it("omits duration for models that reject it when a source video is present", async () => {
+    fetchMock.mockResolvedValue(
+      kieResponse({ code: 200, data: { taskId: "task-2" } }),
+    );
+
+    const editInput: SubmitVideoInput = {
+      ...input,
+      endpointId: "google/gemini-omni-flash-1.2",
+      capabilities: {
+        ...input.capabilities,
+        sourceVideoField: "video_list",
+        omitDurationWhenSourceVideo: true,
+      },
+      referenceVideoUrls: ["https://user.example.com/source.mp4"],
+      inputValues: { hero: "https://user.example.com/hero.jpg" },
+      templateVersion: {
+        ...input.templateVersion,
+        inputs: [
+          { key: "hero", type: "IMAGE", mapsTo: "REFERENCE_IMAGE" },
+        ],
+      },
+    };
+
+    await adapter().submit(editInput);
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const payload = JSON.parse(String(init.body));
+    expect(payload.model).toBe("google/gemini-omni-flash-1.2");
+    expect(payload.input).not.toHaveProperty("duration");
+    expect(payload.input.video_list).toEqual([
+      "https://user.example.com/source.mp4",
+    ]);
+  });
+
   it("rejects non-fetchable reference images before calling KIE", async () => {
     const invalidInput: SubmitVideoInput = {
       ...input,

@@ -371,6 +371,23 @@ export class KieVideoAdapter implements VideoProvider {
     const version = input.templateVersion ?? {};
     const providerInput: Record<string, unknown> = {};
 
+    const sourceVideoInput = capabilities.sourceVideoField
+      ? (version.inputs ?? []).find(
+          (item) => item.mapsTo === "START_FRAME" || item.mapsTo === "END_FRAME",
+        )
+      : undefined;
+    let sourceVideoUrls = sourceVideoInput
+      ? stringValues(values[sourceVideoInput.key])
+      : [];
+    if (capabilities.sourceVideoField && sourceVideoUrls.length === 0) {
+      sourceVideoUrls = (input.referenceVideoUrls ?? []).filter(
+        (url) => typeof url === "string" && url.length > 0,
+      );
+    }
+    const hasSourceVideo = Boolean(
+      capabilities.sourceVideoField && sourceVideoUrls.length > 0,
+    );
+
     if (capabilities.promptField) {
       providerInput[capabilities.promptField] =
         input.compiledPrompt ?? version.promptTemplate ?? "";
@@ -384,7 +401,8 @@ export class KieVideoAdapter implements VideoProvider {
     if (
       capabilities.durationField &&
       version.durationSec !== undefined &&
-      version.durationSec !== null
+      version.durationSec !== null &&
+      !(capabilities.omitDurationWhenSourceVideo && hasSourceVideo)
     ) {
       providerInput[capabilities.durationField] =
         capabilities.durationValueType === "string"
@@ -414,22 +432,15 @@ export class KieVideoAdapter implements VideoProvider {
     }
 
     if (capabilities.sourceVideoField) {
-      const sourceInput = (version.inputs ?? []).find(
-        (item) => item.mapsTo === "START_FRAME" || item.mapsTo === "END_FRAME",
-      );
-      let videos = sourceInput ? stringValues(values[sourceInput.key]) : [];
-      if (videos.length === 0) {
-        videos = (input.referenceVideoUrls ?? []).filter(
-          (url) => typeof url === "string" && url.length > 0,
-        );
-      }
       assertFetchableUrls(
-        videos,
+        sourceVideoUrls,
         capabilities.sourceVideoField,
         input.providerKey,
       );
       providerInput[capabilities.sourceVideoField] =
-        capabilities.sourceVideoIsArray ? videos : (videos[0] ?? null);
+        capabilities.sourceVideoIsArray
+          ? sourceVideoUrls
+          : (sourceVideoUrls[0] ?? null);
     }
 
     if (capabilities.extraParams) {

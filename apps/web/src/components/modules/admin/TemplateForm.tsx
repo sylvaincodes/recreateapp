@@ -4,6 +4,10 @@ import { BusyOverlay } from "@/components/ui"
 import { uploadAdminAsset } from "@/lib/admin-upload"
 import { api, ApiError } from "@/lib/api"
 import {
+  detectedDurationForAsset,
+  readVideoMetadata,
+} from "@/lib/read-video-duration"
+import {
   fieldPathForServerIssue,
   flattenFieldErrors,
   groupIssuesByStep,
@@ -146,6 +150,9 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
   const [reloadKey, setReloadKey] = useState(0)
   const [previewUrl, setPreviewUrl] = useState("")
   const [posterUrl, setPosterUrl] = useState("")
+  const [detectedPreviewAspectRatio, setDetectedPreviewAspectRatio] = useState<
+    string | null
+  >(null)
   const [resolvedPricing, setResolvedPricing] = useState<{
     providerCostUsd: number
     customerPriceUsd: number
@@ -155,6 +162,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
     markupPercent: number
   } | null>(null)
   const [pricingLoading, setPricingLoading] = useState(false)
+  const [editingReferenceDuration, setEditingReferenceDuration] = useState(false)
   const [activeUpload, setActiveUpload] = useState<UploadTarget | null>(null)
   const [previewUpload, dispatchPreview] = useReducer(
     uploadReducer,
@@ -179,6 +187,10 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
         source?.durationSeconds && source.durationSeconds > 0
           ? source.durationSeconds
           : 10,
+      referenceVideoDurationSec:
+        source?.referenceVideoDurationSec && source.referenceVideoDurationSec > 0
+          ? source.referenceVideoDurationSec
+          : undefined,
       resolution: source?.resolution ?? "1080p",
       accessLevel: source?.accessLevel ?? "FREE",
       promptTemplate: source?.promptTemplate ?? DEFAULT_PROMPT,
@@ -195,6 +207,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
     handleSubmit,
     setValue,
     getValues,
+    trigger,
     setError: setFieldError,
     formState: { errors },
   } = form
@@ -207,6 +220,10 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
     useWatch({ control: form.control, name: "aspectRatio" }) ?? "9:16"
   const durationSeconds =
     useWatch({ control: form.control, name: "durationSeconds" }) ?? 10
+  const referenceVideoDurationSec = useWatch({
+    control: form.control,
+    name: "referenceVideoDurationSec",
+  })
   const resolution = useWatch({ control: form.control, name: "resolution" }) ?? ""
   const previewAssetId =
     useWatch({ control: form.control, name: "previewAssetId" }) ?? ""
@@ -218,6 +235,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
 
   const selectedModel = models.find((model) => model.id === modelId)
   const capabilities = capabilitiesOf(selectedModel)
+  const hasReferenceVideo = Boolean(capabilities.sourceVideoField && previewAssetId)
 
   const aspectRatioOptions =
     capabilities.aspectRatios && capabilities.aspectRatios.length > 0
@@ -291,8 +309,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
     let cancelled = false
 
     const fetchPricing = async () => {
-      const mId = getValues("modelId")
-      if (!mId) {
+      if (!modelId) {
         setResolvedPricing(null)
         return
       }
@@ -300,13 +317,19 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
       setPricingLoading(true)
       try {
         const result = await api.admin.templates.pricingPreview({
-          modelId: mId,
-          accessLevel: (getValues("accessLevel") ?? "FREE") as "FREE" | "PAID",
+          modelId,
+          accessLevel: (accessLevel ?? "FREE") as "FREE" | "PAID",
           settings: {
-            duration: getValues("durationSeconds"),
-            resolution: getValues("resolution") || undefined,
+            duration: durationSeconds,
+            resolution: resolution || undefined,
             audio: undefined,
-            aspectRatio: getValues("aspectRatio") || undefined,
+            aspectRatio: aspectRatio || undefined,
+            hasReferenceVideo,
+            referenceVideoDurationSec:
+              hasReferenceVideo && referenceVideoDurationSec &&
+              referenceVideoDurationSec > 0
+                ? referenceVideoDurationSec
+                : undefined,
           },
         })
 
@@ -344,7 +367,16 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
     return () => {
       cancelled = true
     }
-  }, [getValues("modelId"), getValues("accessLevel"), getValues("durationSeconds"), getValues("resolution"), api])
+  }, [
+    modelId,
+    accessLevel,
+    durationSeconds,
+    resolution,
+    aspectRatio,
+    hasReferenceVideo,
+    referenceVideoDurationSec,
+    api,
+  ])
 
   useEffect(() => {
     let cancelled = false
@@ -515,6 +547,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
       modelId: data.modelId,
       aspectRatio: data.aspectRatio,
       durationSeconds: data.durationSeconds,
+      referenceVideoDurationSec: data.referenceVideoDurationSec || undefined,
       resolution: data.resolution || undefined,
       accessLevel: data.accessLevel ?? "FREE",
       creditTier: "STANDARD" as "LITE" | "STANDARD" | "PREMIUM" | "ULTRA",
@@ -572,6 +605,10 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
     const dispatch = target === "preview" ? dispatchPreview : dispatchPoster
     dispatch({ type: "start", fileName: file.name })
 
+    // Read duration in parallel with the upload so it never delays the request.
+    const durationPromise =
+      target === "preview" ? readVideoDurationSec(file) : null
+
     try {
       const result = await uploadAdminAsset(
         file,
@@ -594,6 +631,32 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
       } else {
         setValue("previewAssetId", result.assetId, { shouldValidate: true })
         setPreviewUrl(result.previewUrl)
+
+        if (durationPromise) {
+          void durationPromise.then((rawSeconds) => {
+            const seconds = detectedDurationForAsset(
+              rawSeconds,
+              getValues("previewAssetId"),
+              result.assetId,
+            )
+            if (seconds === null) {
+              // Only warn when this is still the current preview upload.
+              if (getValues("previewAssetId") === result.assetId) {
+                setNotice(
+                  "Couldn't read the video duration. Enter the reference duration manually.",
+                )
+              }
+              return
+            }
+            setValue("referenceVideoDurationSec", seconds, {
+              shouldValidate: true,
+              shouldDirty: true,
+            })
+            setNotice(
+              `Reference duration set from the uploaded video (${seconds}s). Adjust it if needed.`,
+            )
+          })
+        }
       }
     } catch (err) {
       if (isAbortError(err)) {
@@ -949,6 +1012,40 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                 <input type="hidden" {...register("posterAssetId")} />
               </Field>
 
+              <Field label="Reference video duration">
+                <div className="flex gap-2">
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    readOnly={!editingReferenceDuration}
+                    placeholder="Set from uploaded video"
+                    className="input min-w-0 flex-1 read-only:text-muted"
+                    {...register("referenceVideoDurationSec", {
+                      setValueAs: (value) =>
+                        value === "" || value === null || value === undefined
+                          ? undefined
+                          : Number(value),
+                    })}
+                    onKeyUp={() => {
+                      void trigger("referenceVideoDurationSec")
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingReferenceDuration((current) => !current)
+                    }
+                    className="shrink-0 rounded-xl border border-line-strong bg-surface-2 px-3 py-2 text-xs font-semibold text-accent transition-colors hover:border-accent/40"
+                  >
+                    {editingReferenceDuration ? "Done" : "Edit"}
+                  </button>
+                </div>
+                <span className="text-[10px] text-muted">
+                  Filled automatically from the uploaded reference video.
+                </span>
+              </Field>
+
               {uploadError && (
                 <p className="text-xs text-red-400 sm:col-span-2">
                   {uploadError}
@@ -978,7 +1075,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                 )}
               </div>
               <p className="mt-2 text-center text-[11px] text-faint">
-                Aspect ratio: {aspectRatio} · {durationSeconds}s
+                Aspect ratio: {aspectRatio} · {referenceVideoDurationSec ? `${referenceVideoDurationSec}s` : "—"}
               </p>
             </div>
           </div>
@@ -1109,7 +1206,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                 </select>
               </Field>
 
-              <Field label="Duration">
+              <Field label="Duration (Output)">
                 <select
                   {...register("durationSeconds", { valueAsNumber: true })}
                   className="input"
@@ -1120,6 +1217,9 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                     </option>
                   ))}
                 </select>
+                <span className="text-[10px] text-muted">
+                  The duration of the video to be generated.
+                </span>
               </Field>
 
               {resolutionOptions.length > 0 && (

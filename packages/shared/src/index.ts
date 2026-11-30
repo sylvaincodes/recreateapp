@@ -10,6 +10,7 @@ import { providerKeySchema, type ProviderKey } from './video/providers/provider-
 
 export * from './placeholders.js';
 export * from './pricing.js';
+export * from './pricing-rules.js';
 export * from './provider-settings.js';
 export * from './reference-images.js';
 export * from './slug.js';
@@ -73,6 +74,11 @@ export const createTemplateSchema = z.object({
   modelId: z.string().uuid("Invalid model ID format"),
   aspectRatio: z.string().min(1, "Aspect ratio is required"),
   durationSeconds: z.number().int().positive("Duration must be positive"),
+  referenceVideoDurationSec: z
+    .number()
+    .int()
+    .positive("Reference video duration must be positive")
+    .optional(),
   resolution: z.string().min(1).optional(),
   creditTier: z.enum(["LITE", "STANDARD", "PREMIUM", "ULTRA"]).default("STANDARD"),
   creditCostOverride: z.number().int().nonnegative().optional(),
@@ -205,6 +211,12 @@ export const pricingPreviewRequestSchema = z.object({
     resolution: z.string().optional(),
     audio: z.boolean().optional(),
     aspectRatio: z.string().optional(),
+    hasReferenceVideo: z.boolean().optional(),
+    referenceVideoDurationSec: z
+      .number()
+      .int()
+      .positive("Reference video duration must be positive")
+      .optional(),
   }),
 });
 
@@ -502,6 +514,8 @@ export interface ModelCapabilities {
   aspectRatioField?: string | null;
   durationField?: string | null;
   durationValueType: "number" | "string";
+  /** Omit the template duration when a source/reference video is submitted. */
+  omitDurationWhenSourceVideo?: boolean;
   resolutionField?: string | null;
   aspectRatios: string[];
   durations: Array<string | number>;
@@ -599,6 +613,11 @@ export interface PricingSnapshot {
   billableUnits: number;
   resolution?: string | null;
   durationSeconds: number;
+  hasReferenceVideo?: boolean;
+  referenceVideoSeconds?: number | null;
+  billableInputSeconds?: number;
+  billableOutputSeconds?: number;
+  matchedPricingRuleId?: string | null;
   audio?: boolean | null;
   providerCostMicros: number;
   markupPercent: number;
@@ -623,6 +642,11 @@ export interface PricingPreviewResponse {
   creditConversion?: number;
   matchedPriceId?: string | null;
   matchedPriceVariantKey?: string | null;
+  hasReferenceVideo?: boolean;
+  referenceVideoSeconds?: number | null;
+  billableInputSeconds?: number;
+  billableOutputSeconds?: number;
+  matchedPricingRuleId?: string | null;
   error?: string;
   customerPriceMicros?: number;
 }
@@ -713,6 +737,7 @@ export interface AdminTemplateVersion {
   promptTemplate: string;
   negativePrompt: string | null;
   modelParams?: Record<string, any> | null;
+  referenceVideoDurationSec?: number | null;
   settingsJson?: TemplateSettings | null;
   inputSchemaJson?: TemplateInputConfig[] | any;
   providerBindingsJson?: Record<string, any> | null;

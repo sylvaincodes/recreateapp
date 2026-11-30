@@ -16,6 +16,7 @@ const STEP_FIELDS: Array<{ step: TemplateStep; fields: string[] }> = [
       "categoryId",
       "previewAssetId",
       "posterAssetId",
+      "referenceVideoDurationSec",
     ],
   },
   {

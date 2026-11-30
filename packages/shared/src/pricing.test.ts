@@ -10,6 +10,7 @@ import {
   resolveProviderCost,
   selectModelPrice,
 } from "./pricing.js";
+import { referenceVideoSecondsFromVersion } from "./pricing-rules.js";
 
 const basePrice: any = {
   id: "price-1",
@@ -34,6 +35,28 @@ const defaultPlatformSettings: any = {
   updatedAt: "2026-11-01T00:00:00Z",
 };
 
+const seedancePrice: any = {
+  ...basePrice,
+  pricePerUnitMicros: 19000,
+  pricingConfig: {
+    version: 1,
+    rules: [
+      {
+        id: "no-video",
+        when: { hasReferenceVideo: false },
+        billingBasis: "OUTPUT",
+        rateMicros: 19000,
+      },
+      {
+        id: "with-video",
+        when: { hasReferenceVideo: true },
+        billingBasis: "INPUT_AND_OUTPUT",
+        rateMicros: 12000,
+      },
+    ],
+  },
+};
+
 describe("resolveMegapixels", () => {
   it("parses 1920x1080 to ~2.07 megapixels", () => {
     expect(resolveMegapixels("1920x1080")).toBeCloseTo(2.0736, 4);
@@ -47,6 +70,26 @@ describe("resolveMegapixels", () => {
     expect(resolveMegapixels("1080p")).toBeNull();
     expect(resolveMegapixels("")).toBeNull();
     expect(resolveMegapixels(undefined)).toBeNull();
+  });
+});
+
+describe("referenceVideoSecondsFromVersion", () => {
+  it("prefers the TemplateVersion column over legacy modelParams", () => {
+    expect(
+      referenceVideoSecondsFromVersion({
+        referenceVideoDurationSec: 8,
+        modelParams: { referenceVideoDurationSec: 5 },
+      }),
+    ).toBe(8);
+  });
+
+  it("falls back to legacy modelParams", () => {
+    expect(
+      referenceVideoSecondsFromVersion({
+        referenceVideoDurationSec: null,
+        modelParams: { referenceVideoDurationSec: 5 },
+      }),
+    ).toBe(5);
   });
 });
 
@@ -67,7 +110,23 @@ describe("resolveProviderCost", () => {
     expect(result.costMicros).toBe(10000);
   });
 
-  it("INPUT_AND_OUTPUT doubles the cost", () => {
+  it("INPUT_AND_OUTPUT bills actual input plus output seconds", () => {
+    const result = resolveProviderCost({
+      prices: [{ ...basePrice, billingBasis: "INPUT_AND_OUTPUT" }],
+      now: "2026-11-02T00:00:00Z",
+      resolution: "1080p",
+      audio: false,
+      durationSeconds: 8,
+      hasReferenceVideo: true,
+      referenceVideoSeconds: 3,
+    });
+    expect(result.costMicros).toBe(11000);
+    expect(result.billableInputSeconds).toBe(3);
+    expect(result.billableOutputSeconds).toBe(8);
+    expect(result.billingBasis).toBe("INPUT_AND_OUTPUT");
+  });
+
+  it("requires a reference duration for legacy INPUT_AND_OUTPUT pricing", () => {
     const result = resolveProviderCost({
       prices: [{ ...basePrice, billingBasis: "INPUT_AND_OUTPUT" }],
       now: "2026-11-02T00:00:00Z",
@@ -75,8 +134,8 @@ describe("resolveProviderCost", () => {
       audio: false,
       durationSeconds: 10,
     });
-    expect(result.costMicros).toBe(20000);
-    expect(result.billingBasis).toBe("INPUT_AND_OUTPUT");
+    expect(result.source).toBe("missing_price");
+    expect(result.costMicros).toBe(0);
   });
 
   it("PER_VIDEO charges flat regardless of duration", () => {
@@ -168,6 +227,179 @@ describe("resolveProviderCost", () => {
       durationSeconds: 10,
     });
     expect(result.source).toBe("missing_price");
+  });
+
+  it("bills input plus output with the with-video rule", () => {
+    const result = resolveProviderCost({
+      prices: [seedancePrice],
+      now: "2026-11-02T00:00:00Z",
+      resolution: "1080p",
+      audio: false,
+      durationSeconds: 8,
+      hasReferenceVideo: true,
+      referenceVideoSeconds: 8,
+    });
+
+    expect(result.source).toBe("model_price");
+    expect(result.costMicros).toBe(192000);
+    expect(result.billableInputSeconds).toBe(8);
+    expect(result.billableOutputSeconds).toBe(8);
+    expect(result.matchedPricingRuleId).toBe("with-video");
+  });
+
+  it("bills output only with the without-video rule", () => {
+    const result = resolveProviderCost({
+      prices: [seedancePrice],
+      now: "2026-11-02T00:00:00Z",
+      resolution: "1080p",
+      audio: false,
+      durationSeconds: 8,
+      hasReferenceVideo: false,
+    });
+
+    expect(result.costMicros).toBe(152000);
+    expect(result.billableInputSeconds).toBe(0);
+    expect(result.billableOutputSeconds).toBe(8);
+    expect(result.matchedPricingRuleId).toBe("no-video");
+  });
+
+  it("requires input seconds when a matched rule bills input", () => {
+    const result = resolveProviderCost({
+      prices: [seedancePrice],
+      now: "2026-11-02T00:00:00Z",
+      resolution: "1080p",
+      audio: false,
+      durationSeconds: 8,
+      hasReferenceVideo: true,
+    });
+
+    expect(result.source).toBe("missing_price");
+    expect(result.costMicros).toBe(0);
+  });
+
+  it("bills input only for video edit rules", () => {
+    const result = resolveProviderCost({
+      prices: [
+        {
+          ...basePrice,
+          pricePerUnitMicros: 45000,
+          pricingConfig: {
+            version: 1,
+            rules: [
+              {
+                id: "video-edit",
+                when: { hasReferenceVideo: true },
+                billingBasis: "INPUT",
+                rateMicros: 45000,
+              },
+            ],
+          },
+        },
+      ],
+      now: "2026-11-02T00:00:00Z",
+      resolution: "1080p",
+      audio: false,
+      durationSeconds: 8,
+      hasReferenceVideo: true,
+      referenceVideoSeconds: 8,
+    });
+
+    expect(result.costMicros).toBe(360000);
+    expect(result.billableInputSeconds).toBe(8);
+    expect(result.billableOutputSeconds).toBe(0);
+  });
+
+  it("still accepts legacy seconds rules", () => {
+    const result = resolveProviderCost({
+      prices: [
+        {
+          ...basePrice,
+          pricingConfig: {
+            version: 1,
+            rules: [
+              {
+                id: "legacy-with-video",
+                when: { hasReferenceVideo: true },
+                seconds: "input_plus_output",
+                rateMicros: 12000,
+              },
+            ],
+          },
+        },
+      ],
+      now: "2026-11-02T00:00:00Z",
+      resolution: "1080p",
+      audio: false,
+      durationSeconds: 8,
+      hasReferenceVideo: true,
+      referenceVideoSeconds: 3,
+    });
+
+    expect(result.costMicros).toBe(132000);
+    expect(result.billingBasis).toBe("INPUT_AND_OUTPUT");
+    expect(result.billableInputSeconds).toBe(3);
+    expect(result.billableOutputSeconds).toBe(8);
+  });
+
+  it("supports separate input and output rates", () => {
+    const result = resolveProviderCost({
+      prices: [
+        {
+          ...basePrice,
+          pricingConfig: {
+            version: 1,
+            rules: [
+              {
+                id: "separate",
+                when: { hasReferenceVideo: true },
+                mode: "separate",
+                billingBasis: "INPUT_AND_OUTPUT",
+                inputRateMicros: 10000,
+                outputRateMicros: 30000,
+              },
+            ],
+          },
+        },
+      ],
+      now: "2026-11-02T00:00:00Z",
+      resolution: "1080p",
+      audio: false,
+      durationSeconds: 5,
+      hasReferenceVideo: true,
+      referenceVideoSeconds: 3,
+    });
+
+    expect(result.costMicros).toBe(180000);
+    expect(result.billableInputSeconds).toBe(3);
+    expect(result.billableOutputSeconds).toBe(5);
+  });
+
+  it("supports fixed-price rules", () => {
+    const result = resolveProviderCost({
+      prices: [
+        {
+          ...basePrice,
+          pricingConfig: {
+            version: 1,
+            rules: [
+              {
+                id: "fixed",
+                when: { hasReferenceVideo: false },
+                mode: "fixed",
+                fixedMicros: 250000,
+              },
+            ],
+          },
+        },
+      ],
+      now: "2026-11-02T00:00:00Z",
+      resolution: "1080p",
+      audio: false,
+      durationSeconds: 60,
+    });
+
+    expect(result.costMicros).toBe(250000);
+    expect(result.billableUnits).toBe(1);
   });
 });
 
@@ -456,6 +688,26 @@ describe("resolvePricingSnapshot", () => {
     expect(result.providerCostMicros).toBe(0);
     expect(result.creditsCharged).toBe(0);
     expect(result.pricingType).toBe("PER_SECOND");
+  });
+
+  it("records reference-video billing details in the snapshot", () => {
+    const result = resolvePricingSnapshot({
+      modelId: "model-1",
+      accessLevel: "PAID",
+      prices: [seedancePrice],
+      platformSettings,
+      modelMarkupOverride: null,
+      durationSeconds: 8,
+      hasReferenceVideo: true,
+      referenceVideoSeconds: 8,
+    });
+
+    expect(result.providerCostMicros).toBe(192000);
+    expect(result.hasReferenceVideo).toBe(true);
+    expect(result.referenceVideoSeconds).toBe(8);
+    expect(result.billableInputSeconds).toBe(8);
+    expect(result.billableOutputSeconds).toBe(8);
+    expect(result.matchedPricingRuleId).toBe("with-video");
   });
 });
 

@@ -1,3 +1,8 @@
+import {
+  billableSecondsForBasis,
+  billingBasisRequiresInput,
+  parsePricingRules,
+} from "./pricing-rules.js";
 import type {
   AccessLevel,
   ModelPricingType,
@@ -21,8 +26,12 @@ export interface ProviderCostResult {
   pricePerUnitMicros: number;
   /** Billable units (seconds for PER_SECOND, 1 for PER_VIDEO, megapixels for PER_MEGAPIXEL, etc.) */
   billableUnits: number;
+  billableInputSeconds: number;
+  billableOutputSeconds: number;
   matchedPriceId: string | null;
   matchedPriceVariantKey: string | null;
+  matchedPricingRuleId: string | null;
+  appliedRateMicros: number | null;
   source: "model_price" | "missing_price";
 }
 
@@ -65,9 +74,12 @@ export function resolveMegapixels(resolution?: string | null): number | null {
  * Resolution order:
  *   1. Find applicable ModelPrice record (effectiveFrom <= now, effectiveTo > now or null,
  *      matching resolution and audio when those dimensions apply).
- *   2. Calculate costMicros = pricePerUnitMicros × billableUnits × billingMultiplier.
+ *   2. Use a matching `pricingConfig.rules[]` entry when present. Rules describe
+ *      whether input seconds, output seconds, both, or a fixed price are billed.
+ *   3. Otherwise use the legacy top-level columns:
+ *      costMicros = pricePerUnitMicros × billableUnits × billingMultiplier.
  *      billingMultiplier is 1 for OUTPUT/INPUT, 2 for INPUT_AND_OUTPUT.
- *   3. If no matching record, return source: "missing_price".
+ *   4. If no matching record, return source: "missing_price".
  *
  * Never silently falls back to another resolution/audio variant.
  */
@@ -78,6 +90,8 @@ export function resolveProviderCost({
   audio,
   durationSeconds,
   tokenCount,
+  hasReferenceVideo,
+  referenceVideoSeconds,
 }: {
   prices: ModelPrice[];
   now?: Date | string;
@@ -85,6 +99,8 @@ export function resolveProviderCost({
   audio?: boolean | null;
   durationSeconds: number;
   tokenCount?: number;
+  hasReferenceVideo?: boolean;
+  referenceVideoSeconds?: number | null;
 }): ProviderCostResult {
   const nowTs =
     now === undefined
@@ -94,6 +110,21 @@ export function resolveProviderCost({
         : now.getTime();
 
   const megapixels = resolution ? resolveMegapixels(resolution) : null;
+
+  const missingPrice = (): ProviderCostResult => ({
+    costMicros: 0,
+    pricingType: "PER_SECOND",
+    billingBasis: "OUTPUT",
+    pricePerUnitMicros: 0,
+    billableUnits: 0,
+    billableInputSeconds: 0,
+    billableOutputSeconds: 0,
+    matchedPriceId: null,
+    matchedPriceVariantKey: null,
+    matchedPricingRuleId: null,
+    appliedRateMicros: null,
+    source: "missing_price",
+  });
 
   const applicable = prices.filter((price) => {
     const effectiveTs = new Date(price.effectiveFrom).getTime();
@@ -120,16 +151,7 @@ export function resolveProviderCost({
   });
 
   if (applicable.length === 0) {
-    return {
-      costMicros: 0,
-      pricingType: "PER_SECOND",
-      billingBasis: "OUTPUT",
-      pricePerUnitMicros: 0,
-      billableUnits: 0,
-      matchedPriceId: null,
-      matchedPriceVariantKey: null,
-      source: "missing_price",
-    };
+    return missingPrice();
   }
 
   // Latest effectiveFrom wins
@@ -140,14 +162,107 @@ export function resolveProviderCost({
   )[0];
 
   const pricingType = price.pricingType;
-  const billingBasis = price.billingBasis;
   const unitCost = price.pricePerUnitMicros;
+  const outputSeconds = Number.isFinite(durationSeconds)
+    ? Math.max(0, durationSeconds)
+    : 0;
+  const inputSeconds = Number.isFinite(referenceVideoSeconds ?? undefined)
+    ? Math.max(0, referenceVideoSeconds ?? 0)
+    : 0;
+  const hasVideo = Boolean(hasReferenceVideo);
+
+  const rule = parsePricingRules(price.pricingConfig).find(
+    (candidate) => candidate.when.hasReferenceVideo === hasVideo,
+  );
+
+  if (rule) {
+    const billingBasis = rule.billingBasis ?? price.billingBasis;
+    const billable = billableSecondsForBasis(
+      billingBasis,
+      inputSeconds,
+      outputSeconds,
+    );
+    const requiresInput =
+      pricingType === "PER_SECOND" &&
+      rule.mode !== "fixed" &&
+      billingBasisRequiresInput(billingBasis);
+    if (requiresInput && inputSeconds <= 0) {
+      return missingPrice();
+    }
+
+    let billableUnits = billable.billableUnits;
+    let billableInputSeconds = billable.billableInputSeconds;
+    let billableOutputSeconds = billable.billableOutputSeconds;
+    let costMicros = 0;
+    let appliedRateMicros: number | null = null;
+    let effectiveUnitCost = unitCost;
+
+    switch (rule.mode) {
+      case "separate": {
+        appliedRateMicros = null;
+        const inputRateMicros = rule.inputRateMicros ?? unitCost;
+        const outputRateMicros = rule.outputRateMicros ?? unitCost;
+        effectiveUnitCost =
+          rule.outputRateMicros ?? rule.inputRateMicros ?? unitCost;
+        costMicros = Math.ceil(
+          inputRateMicros * billableInputSeconds +
+            outputRateMicros * billableOutputSeconds,
+        );
+        break;
+      }
+      case "fixed": {
+        billableUnits = 1;
+        billableInputSeconds = 0;
+        billableOutputSeconds = 0;
+        appliedRateMicros = rule.fixedMicros ?? rule.rateMicros ?? null;
+        effectiveUnitCost = appliedRateMicros ?? unitCost;
+        costMicros = Math.max(0, Math.ceil(effectiveUnitCost));
+        break;
+      }
+      case "per_second":
+      default: {
+        appliedRateMicros = rule.rateMicros ?? null;
+        effectiveUnitCost = rule.rateMicros ?? unitCost;
+        costMicros = Math.ceil(effectiveUnitCost * billableUnits);
+        break;
+      }
+    }
+
+    return {
+      costMicros: Math.max(0, costMicros),
+      pricingType,
+      billingBasis,
+      pricePerUnitMicros: effectiveUnitCost,
+      billableUnits,
+      billableInputSeconds,
+      billableOutputSeconds,
+      matchedPriceId: price.id,
+      matchedPriceVariantKey: price.variantKey,
+      matchedPricingRuleId: rule.id ?? null,
+      appliedRateMicros,
+      source: "model_price",
+    };
+  }
+
+  const billingBasis = price.billingBasis;
+  const legacyBillable = billableSecondsForBasis(
+    billingBasis,
+    inputSeconds,
+    outputSeconds,
+  );
+  if (
+    pricingType === "PER_SECOND" &&
+    billingBasisRequiresInput(billingBasis) &&
+    inputSeconds <= 0
+  ) {
+    return missingPrice();
+  }
 
   // Determine billable units based on pricing type
   let billableUnits = 0;
   switch (pricingType) {
     case "PER_SECOND":
-      billableUnits = Math.max(0, durationSeconds);
+      billableUnits = legacyBillable.billableUnits;
       break;
     case "PER_VIDEO":
       billableUnits = 1;
@@ -163,14 +278,7 @@ export function resolveProviderCost({
       break;
   }
 
-  // Billing multiplier based on basis
-  const billingMultiplier =
-    billingBasis === "INPUT_AND_OUTPUT" ? 2 : 1;
-
-  const costMicros = Math.max(
-    0,
-    Math.ceil(unitCost * billableUnits * billingMultiplier),
-  );
+  const costMicros = Math.max(0, Math.ceil(unitCost * billableUnits));
 
   return {
     costMicros,
@@ -178,8 +286,14 @@ export function resolveProviderCost({
     billingBasis,
     pricePerUnitMicros: unitCost,
     billableUnits,
+    billableInputSeconds:
+      pricingType === "PER_SECOND" ? legacyBillable.billableInputSeconds : 0,
+    billableOutputSeconds:
+      pricingType === "PER_SECOND" ? legacyBillable.billableOutputSeconds : 0,
     matchedPriceId: price.id,
     matchedPriceVariantKey: price.variantKey,
+    matchedPricingRuleId: null,
+    appliedRateMicros: null,
     source: "model_price",
   };
 }
@@ -270,6 +384,8 @@ export function resolveCreditCost({
   durationSeconds,
   tokenCount,
   creditCostOverride,
+  hasReferenceVideo,
+  referenceVideoSeconds,
 }: {
   accessLevel?: AccessLevel | null;
   prices: ModelPrice[];
@@ -281,6 +397,8 @@ export function resolveCreditCost({
   durationSeconds: number;
   tokenCount?: number;
   creditCostOverride?: number | null;
+  hasReferenceVideo?: boolean;
+  referenceVideoSeconds?: number | null;
 }): CreditCostResult {
   if (creditCostOverride !== null && creditCostOverride !== undefined) {
     return {
@@ -297,6 +415,8 @@ export function resolveCreditCost({
     audio,
     durationSeconds,
     tokenCount,
+    hasReferenceVideo,
+    referenceVideoSeconds,
   });
 
   if (providerResult.source === "missing_price") {
@@ -392,6 +512,8 @@ export function resolvePricingSnapshot({
   tokenCount,
   creditCostOverride,
   overrideReason,
+  hasReferenceVideo,
+  referenceVideoSeconds,
 }: {
   modelId: string;
   accessLevel: AccessLevel;
@@ -405,6 +527,8 @@ export function resolvePricingSnapshot({
   tokenCount?: number;
   creditCostOverride?: number | null;
   overrideReason?: string | null;
+  hasReferenceVideo?: boolean;
+  referenceVideoSeconds?: number | null;
 }): PricingSnapshot {
   const nowTs =
     now === undefined
@@ -420,6 +544,8 @@ export function resolvePricingSnapshot({
     audio,
     durationSeconds,
     tokenCount,
+    hasReferenceVideo,
+    referenceVideoSeconds,
   });
 
   const creditsPerUsd = platformSettings?.creditsPerUsd ?? DEFAULT_CREDITS_PER_USD;
@@ -476,6 +602,11 @@ export function resolvePricingSnapshot({
     billableUnits: providerResult.billableUnits,
     resolution,
     durationSeconds,
+    hasReferenceVideo: Boolean(hasReferenceVideo),
+    referenceVideoSeconds: referenceVideoSeconds ?? null,
+    billableInputSeconds: providerResult.billableInputSeconds,
+    billableOutputSeconds: providerResult.billableOutputSeconds,
+    matchedPricingRuleId: providerResult.matchedPricingRuleId,
     audio,
     providerCostMicros: providerResult.costMicros,
     markupPercent,

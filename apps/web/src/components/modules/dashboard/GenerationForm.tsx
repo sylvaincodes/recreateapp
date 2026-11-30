@@ -86,9 +86,11 @@ function getGenerationErrorMessage(error: unknown): string {
 export function GenerationForm({ template }: GenerationFormProps) {
 
   const version = template.activeVersion
-  const referenceImageLimits = resolveReferenceImageLimits(
-    (version?.capabilities ?? null) as ModelCapabilities | null,
+  const capabilities = (version?.capabilities ?? null) as ModelCapabilities | null
+  const hasReferenceVideo = Boolean(
+    capabilities?.sourceVideoField && version?.previewAssetId,
   )
+  const referenceImageLimits = resolveReferenceImageLimits(capabilities)
   const fields: TemplateInputField[] = (version?.inputs ?? []).map((input) => ({
     key: input.key,
     type: input.type as TemplateInputType,
@@ -151,6 +153,11 @@ export function GenerationForm({ template }: GenerationFormProps) {
               resolution: version.resolution ?? undefined,
               audio: undefined,
               aspectRatio: version.aspectRatio ?? undefined,
+              hasReferenceVideo,
+              referenceVideoDurationSec:
+                hasReferenceVideo && version.referenceVideoDurationSec
+                  ? version.referenceVideoDurationSec
+                  : undefined,
             }).filter(([, v]) => v !== undefined)
           ),
         })
@@ -170,7 +177,19 @@ export function GenerationForm({ template }: GenerationFormProps) {
     return () => {
       cancelled = true
     }
-  }, [template.id, version?.id, version?.modelId, template.accessLevel, version?.durationSec, version?.resolution, version?.aspectRatio])
+  }, [
+    template.id,
+    version?.id,
+    version?.modelId,
+    template.accessLevel,
+    version?.durationSec,
+    version?.resolution,
+    version?.aspectRatio,
+    version?.previewAssetId,
+    version?.referenceVideoDurationSec,
+    capabilities?.sourceVideoField,
+    hasReferenceVideo,
+  ])
 
   const creditCost = pricing?.creditsPerGeneration ?? version?.creditCost ?? 0
 
