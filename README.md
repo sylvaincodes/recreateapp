@@ -91,7 +91,8 @@ Auth, Stripe test-mode billing primitives, and two AI video providers: **fal.ai*
 - **AI providers**: fal.ai (`FAL`) and KIE AI (`KIE`) through a shared provider registry
 - **Auth**: Neon Auth with RBAC
 - **Payments**: Stripe (partially implemented)
-- **Deployment**: Docker to AWS (planned; not yet in the repository)
+- **Deployment**: Docker images on AWS ECS Fargate with Terraform under `infrastructure/aws`
+  (baseline; see [docs/INFRASTRUCTURE.md](docs/INFRASTRUCTURE.md))
 
 ## Features
 
@@ -215,6 +216,7 @@ Start with [docs/README.md](docs/README.md).
 | AI providers and KIE setup | [docs/PROVIDERS.md](docs/PROVIDERS.md) |
 | Reference videos and duration rules | [docs/REFERENCE_VIDEOS.md](docs/REFERENCE_VIDEOS.md) |
 | Architecture | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| AWS infrastructure and request lifecycle | [docs/INFRASTRUCTURE.md](docs/INFRASTRUCTURE.md) |
 | Database | [docs/DATABASE.md](docs/DATABASE.md) |
 | API reference | [docs/API_REFERENCE.md](docs/API_REFERENCE.md) |
 | Generation pipeline | [docs/GENERATION_PIPELINE.md](docs/GENERATION_PIPELINE.md) |

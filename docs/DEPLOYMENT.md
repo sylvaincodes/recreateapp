@@ -1,11 +1,17 @@
 # Deployment
 
-> Current state: the repository has no Dockerfiles, Compose file, or infrastructure-as-code.
-> The direction is to package the web, API, and worker as Docker images and deploy them to
-> AWS. This document describes the intended deployment and the changes required first.
-> Nothing here is implemented yet.
+> Current state: the repository includes per-app Dockerfiles (`apps/api`, `apps/web`,
+> `apps/worker`) and an AWS Terraform baseline under `infrastructure/aws`. It is not a finished
+> production deployment: there is no CI workflow, remote Terraform state, autoscaling, or worker
+> target-group attachment yet. See [INFRASTRUCTURE.md](./INFRASTRUCTURE.md) for the implemented
+> topology, the full request lifecycle, and the open gaps. This document covers the deployment
+> procedure and the application changes still required.
 
 ## Target AWS topology
+
+> The diagram below is the original reference target. It still shows optional CloudFront and a
+> separate worker hostname. The implemented baseline uses the ALB directly and routes webhooks
+> through the API hostname; see [INFRASTRUCTURE.md](./INFRASTRUCTURE.md).
 
 ```mermaid
 flowchart TB
@@ -42,27 +48,29 @@ Recommended baseline:
 - **Logs**: CloudWatch Logs.
 - **Images**: ECR.
 
-## Required code changes before containerizing
+## Application changes still required
 
-1. **Make QStash callback URLs configurable.** `QStashClientService` hardcodes
-   `http://localhost:4001/api/v1/webhooks/qstash`.
-2. **Choose one generation execution path.** The API currently runs an in-process poll loop;
+Several items from the original containerization checklist have landed: QStash callback URLs are
+configurable through `QSTASH_CALLBACK_URL`, `apps/web/next.config.ts` uses
+`output: "standalone"`, and all three apps have Dockerfiles. The remaining items are:
+
+1. **Choose one generation execution path.** The API currently runs an in-process poll loop;
    the worker path is not triggered by generation creation.
-3. **Fix the worker finalize output URL.** Webhook-triggered finalize can read an empty
+2. **Fix the worker finalize output URL.** Webhook-triggered finalize can read an empty
    `_outputUrl`.
-4. **Add `output: "standalone"` to `apps/web/next.config.ts`** if you want small web images,
-   or include full `node_modules` and run `next start`.
-5. **Fix user subscription/credit-pack controllers** to use `req.profile.id`.
-6. **Fix credits controllers** to pass the profile ID, not the auth subject.
-7. **Add a production migration command** and run it as a one-off ECS task, not from every
+3. **Fix user subscription/credit-pack controllers** to use `req.profile.id`.
+4. **Fix credits controllers** to pass the profile ID, not the auth subject.
+5. **Add a production migration command** and run it as a one-off ECS task, not from every
    API task.
-8. **Add health/readiness endpoints** that verify database connectivity. The current
+6. **Add health/readiness endpoints** that verify database connectivity. The current
    `/api/v1/health` always returns `ok` without checking dependencies.
-9. **Verify QStash and fal.ai signature implementations** against provider documentation.
+7. **Verify QStash and fal.ai signature implementations** against provider documentation.
 
 ## Docker image plan
 
-Use one multi-stage Dockerfile per app or a single Dockerfile with build targets.
+The repository already contains one multi-stage Dockerfile per app: `apps/api/Dockerfile`,
+`apps/worker/Dockerfile`, and `apps/web/Dockerfile`. The sketches below document the intended
+shape; treat the Dockerfiles as authoritative.
 
 ### API image
 
@@ -165,17 +173,19 @@ Seed scripts are not migrations; run them only when intentionally updating catal
 ### API
 
 - ALB health check: `GET /api/v1/health`.
-- Set `WEB_ORIGIN` to the exact CloudFront/web origin.
+- Set `WEB_ORIGIN` to the exact web origin (the ALB or CloudFront domain).
 - Stripe webhook URL: `https://api.example.com/api/v1/webhooks/stripe`.
 - R2 bucket CORS must allow `PUT` and `GET` from `WEB_ORIGIN`.
 
 ### Worker
 
-- Give the worker a stable HTTPS hostname, for example `worker.example.com`.
-- Update `QStashClientService` to publish to
-  `https://worker.example.com/api/v1/webhooks/qstash`.
-- Configure fal.ai webhook delivery to `https://worker.example.com/api/v1/webhooks/fal`.
-- Health check: add a real readiness endpoint before relying on ECS health checks.
+- The worker is intended to share the API hostname and be reached through the ALB on the
+  webhook listener rules. The worker ECS service is not attached to the worker target group yet;
+  fix that before relying on webhooks.
+- Set `QSTASH_CALLBACK_URL` to the public callback URL. It defaults to
+  `http://localhost:4001/api/v1/webhooks/qstash` when unset.
+- Configure fal.ai webhook delivery to `https://api.recreate.openschools.app/api/v1/webhooks/fal`.
+- Add a real readiness endpoint before relying on ECS health checks.
 - Do not place the worker behind authentication; rely on provider signatures.
 
 ### Web
@@ -219,6 +229,7 @@ Seed scripts are not migrations; run them only when intentionally updating catal
 ## Related documents
 
 - [ENVIRONMENT.md](./ENVIRONMENT.md)
+- [INFRASTRUCTURE.md](./INFRASTRUCTURE.md)
 - [SECURITY.md](./SECURITY.md)
 - [OPERATIONS_RUNBOOK.md](./OPERATIONS_RUNBOOK.md)
 - [PRODUCTION_CHECKLIST.md](./PRODUCTION_CHECKLIST.md)

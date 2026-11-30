@@ -13,6 +13,7 @@ This directory is the source of truth for how Recreate is built, priced, operate
 | Configure fal.ai or KIE AI providers | [PROVIDERS.md](./PROVIDERS.md) |
 | Understand reference-video limits and duration | [REFERENCE_VIDEOS.md](./REFERENCE_VIDEOS.md) |
 | Understand the system design | [ARCHITECTURE.md](./ARCHITECTURE.md) |
+| Understand the AWS infrastructure and request path | [INFRASTRUCTURE.md](./INFRASTRUCTURE.md) |
 | Work with the database | [DATABASE.md](./DATABASE.md) |
 | Call or extend the API | [API_REFERENCE.md](./API_REFERENCE.md) |
 | Work on video generation | [GENERATION_PIPELINE.md](./GENERATION_PIPELINE.md) |
@@ -59,6 +60,8 @@ When a document and the code disagree, treat these as authoritative:
 | Plan and credit-pack seed values | `apps/api/prisma/seed-subscriptions.mjs` |
 | Provider price mapping | `apps/api/prisma/seed-billing-prices.mjs` |
 | Runtime configuration | `apps/*/src` and `.env.example` files |
+| AWS infrastructure | `infrastructure/aws/*.tf` |
+| Container images | `apps/*/Dockerfile` |
 | Root commands | `package.json` and each app's `package.json` |
 
 ## Maintenance

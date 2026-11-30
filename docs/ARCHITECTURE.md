@@ -175,12 +175,15 @@ sequenceDiagram
    `profile.authUserId` to services that expect the internal `Profile.id`.
 4. **Stripe side effects.** Webhook handlers verify and log but do not activate, cancel, or
    grant entitlements.
-5. **No deployment artifacts.** There are no Dockerfiles or infrastructure-as-code files in
-   the repository yet. Docker/AWS deployment is planned.
+5. **Infrastructure is a baseline, not production-complete.** Dockerfiles exist for web, API,
+   and worker, and AWS Terraform lives under `infrastructure/aws`. Open items include worker
+   target-group attachment, immutable image tags, the missing `KIE_KEY` secret, remote Terraform
+   state, and CI. See [INFRASTRUCTURE.md](./INFRASTRUCTURE.md).
 
 ## Related documents
 
 - [DATABASE.md](./DATABASE.md)
 - [API_REFERENCE.md](./API_REFERENCE.md)
 - [GENERATION_PIPELINE.md](./GENERATION_PIPELINE.md)
+- [INFRASTRUCTURE.md](./INFRASTRUCTURE.md)
 - [DEPLOYMENT.md](./DEPLOYMENT.md)
