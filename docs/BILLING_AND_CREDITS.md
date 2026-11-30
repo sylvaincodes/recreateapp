@@ -17,6 +17,29 @@ configured payment provider, but the Stripe lifecycle is not fully implemented.
 | Price mapping | `BillingPrice` | Internal product to Stripe Price ID |
 | Webhook event | `BillingWebhookEvent` | Durable provider event idempotency |
 
+## Generation cost inputs
+
+Credits are charged from the resolved generation cost, not from the template's legacy credit
+tier label. The authoritative inputs are:
+
+| Input | Meaning |
+| --- | --- |
+| `ModelPrice.pricePerUnitMicros` | Provider price for one billing unit |
+| `ModelPrice.billingBasis` | `OUTPUT`, `INPUT`, or `INPUT_AND_OUTPUT`; no `BOTH` alias |
+| `ModelPrice.pricingConfig.rules` | Optional per-provider rules keyed by `hasReferenceVideo` |
+| `TemplateVersion.durationSec` | Expected output duration |
+| `TemplateVersion.referenceVideoDurationSec` | Reference/input duration for video-to-video models |
+| `PlatformPricingSettings` | Credits-per-USD conversion and default markup |
+
+`referenceVideoDurationSec` on the version is authoritative. A value in
+`modelParams.referenceVideoDurationSec` is read only as a legacy fallback. See
+[REFERENCE_VIDEOS.md](./REFERENCE_VIDEOS.md) for model-specific duration and format limits.
+
+Before credits are reserved, the API resolves the pricing context from `sourceVideoField`,
+`previewAssetId`, and the reference duration, then validates the reference metadata against
+verified model limits. Invalid reference durations are rejected before any `RESERVE` ledger
+rows are written.
+
 ## Bucket model
 
 Each bucket has:
@@ -209,7 +232,8 @@ ORDER BY "createdAt" DESC;
 ## Related documents
 
 - [PLANS_AND_PRICING.md](./PLANS_AND_PRICING.md)
-- [AI-Generation-Cost-Monetization.md](./AI-Generation-Cost-Monetization.md)
+- [AI-MONETZATION.md](./AI-MONETZATION.md)
+- [REFERENCE_VIDEOS.md](./REFERENCE_VIDEOS.md)
 - [API_REFERENCE.md](./API_REFERENCE.md)
 - [DATABASE.md](./DATABASE.md)
 - [OPERATIONS_RUNBOOK.md](./OPERATIONS_RUNBOOK.md)

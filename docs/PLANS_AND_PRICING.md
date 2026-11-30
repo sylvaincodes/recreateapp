@@ -4,7 +4,7 @@ This document describes the subscription and credit product model, the values cu
 seeded in the database, how credits are consumed, and which parts are not implemented yet.
 
 For provider-cost math and margin targets, see
-[AI-Generation-Cost-Monetization.md](./AI-Generation-Cost-Monetization.md). For ledger
+[AI-MONETZATION.md](./AI-MONETZATION.md). For ledger
 mechanics, see [BILLING_AND_CREDITS.md](./BILLING_AND_CREDITS.md).
 
 ## Plan catalog
@@ -188,6 +188,6 @@ enabling checkout.
 ## Related documents
 
 - [BILLING_AND_CREDITS.md](./BILLING_AND_CREDITS.md)
-- [AI-Generation-Cost-Monetization.md](./AI-Generation-Cost-Monetization.md)
+- [AI-MONETZATION.md](./AI-MONETZATION.md)
 - [DATABASE.md](./DATABASE.md)
 - [API_REFERENCE.md](./API_REFERENCE.md)

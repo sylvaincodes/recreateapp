@@ -92,4 +92,4 @@ The product is built as a pnpm/Turborepo monorepo:
 - [GENERATION_PIPELINE.md](./GENERATION_PIPELINE.md)
 - [BILLING_AND_CREDITS.md](./BILLING_AND_CREDITS.md)
 - [TEMPLATES.md](./TEMPLATES.md)
-- [AI-Generation-Cost-Monetization.md](./AI-Generation-Cost-Monetization.md)
+- [AI-MONETZATION.md](./AI-MONETZATION.md)

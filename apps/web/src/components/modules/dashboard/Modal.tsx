@@ -7,6 +7,8 @@ export interface ModalProps {
   onClose: () => void
   title?: string
   closeOnEscape?: boolean
+  panelClassName?: string
+  bodyClassName?: string
   children: React.ReactNode
 }
 
@@ -15,6 +17,8 @@ export function Modal({
   onClose,
   title,
   closeOnEscape = false,
+  panelClassName,
+  bodyClassName,
   children,
 }: ModalProps) {
   React.useEffect(() => {
@@ -38,8 +42,8 @@ export function Modal({
       aria-labelledby={title ? "modal-title" : undefined}
     >
       <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-[70%] h-[80vh]">
-        <div className="rounded-2xl border border-line bg-surface shadow-2xl flex flex-col h-full">
+      <div className={`relative h-[80vh] w-full ${panelClassName ?? "max-w-[70%]"}`}>
+        <div className="rounded-2xl border border-line bg-surface shadow-2xl flex h-full flex-col">
           {title && (
             <div className="flex items-center justify-between px-6 py-4 border-b border-line bg-surface/50">
               <h2 className="modal-title text-lg font-semibold text-foreground tracking-tight">
@@ -58,7 +62,9 @@ export function Modal({
               </button>
             </div>
           )}
-          <div className="p-6 flex-1 overflow-y-auto">{children}</div>
+          <div className={bodyClassName ?? "p-6 flex-1 overflow-y-auto"}>
+            {children}
+          </div>
         </div>
       </div>
     </div>

@@ -10,6 +10,8 @@ This directory is the source of truth for how Recreate is built, priced, operate
 | Understand plans, credits, and pricing | [PLANS_AND_PRICING.md](./PLANS_AND_PRICING.md) |
 | Run the stack locally | [GETTING_STARTED.md](./GETTING_STARTED.md) |
 | Configure environment variables | [ENVIRONMENT.md](./ENVIRONMENT.md) |
+| Configure fal.ai or KIE AI providers | [PROVIDERS.md](./PROVIDERS.md) |
+| Understand reference-video limits and duration | [REFERENCE_VIDEOS.md](./REFERENCE_VIDEOS.md) |
 | Understand the system design | [ARCHITECTURE.md](./ARCHITECTURE.md) |
 | Work with the database | [DATABASE.md](./DATABASE.md) |
 | Call or extend the API | [API_REFERENCE.md](./API_REFERENCE.md) |
@@ -27,7 +29,7 @@ This directory is the source of truth for how Recreate is built, priced, operate
 ## Pricing and unit economics
 
 The detailed credit-cost math and margin analysis lives in
-[AI-Generation-Cost-Monetization.md](./AI-Generation-Cost-Monetization.md).
+[AI-MONETZATION.md](./AI-MONETZATION.md).
 The customer-facing plan catalog and current billing implementation live in
 [PLANS_AND_PRICING.md](./PLANS_AND_PRICING.md) and
 [BILLING_AND_CREDITS.md](./BILLING_AND_CREDITS.md).
@@ -49,6 +51,9 @@ When a document and the code disagree, treat these as authoritative:
 | --- | --- |
 | Database schema | `apps/api/prisma/schema.prisma` |
 | Shared validation/types | `packages/shared/src` |
+| Provider adapters | `packages/shared/src/video/providers` and `apps/api/src/video-providers` |
+| Reference-video rules | `packages/shared/src/reference-videos.ts` |
+| Pricing rules | `packages/shared/src/pricing-rules.ts` and `packages/shared/src/pricing.ts` |
 | API routes | `apps/api/src/**/*.controller.ts` |
 | Generation workflow | `apps/api/src/generations` (active path) and `apps/worker/src/generations` / `apps/worker/src/outbox` (durable path) |
 | Plan and credit-pack seed values | `apps/api/prisma/seed-subscriptions.mjs` |
@@ -59,5 +64,6 @@ When a document and the code disagree, treat these as authoritative:
 ## Maintenance
 
 Update the relevant document in the same pull request as a behavior change. At minimum,
-keep `PLANS_AND_PRICING.md`, `API_REFERENCE.md`, `DATABASE.md`, and `ENVIRONMENT.md`
-in sync with code changes that affect customers or operators.
+keep `PLANS_AND_PRICING.md`, `API_REFERENCE.md`, `DATABASE.md`, `ENVIRONMENT.md`,
+`PROVIDERS.md`, and `REFERENCE_VIDEOS.md` in sync with code changes that affect customers
+or operators.

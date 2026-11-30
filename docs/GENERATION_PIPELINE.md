@@ -7,14 +7,16 @@ the two current execution paths and their known failure modes.
 
 There are two paths in the codebase:
 
-1. **API in-process path** - `GenerationsService.processGeneration` submits to fal.ai and polls
-   inside the API process. It runs fire-and-forget after the HTTP response.
+1. **API in-process path** - `GenerationsService.processGeneration` submits through the shared
+   provider registry (fal.ai or KIE) and polls inside the API process. It runs fire-and-forget
+   after the HTTP response.
 2. **Worker durable path** - the API writes a `Generation` and an `OutboxEvent`; the worker
    dispatches through QStash and handles submit/poll/finalize.
 
 Only one path should own a generation. Today the API path is the one invoked by
-`POST /generations`; the worker path exists and is wired to QStash/fal webhooks but is not
-triggered by generation creation.
+`POST /generations`; the worker path exists and is wired to QStash and fal.ai webhooks but is
+not triggered by generation creation. Provider selection is driven by `Model.providerKey`;
+see [PROVIDERS.md](./PROVIDERS.md).
 
 ## State machine
 
@@ -46,20 +48,40 @@ stateDiagram-v2
    does not include the field, so this is effectively disabled.
 2. Load the template, its published version, inputs, model, and model prices.
 3. Reject if the template is not `PUBLISHED`, the model is inactive, or bindings are invalid.
-4. Resolve pricing:
+4. Resolve the reference-video context from `sourceVideoField`, `previewAssetId`, and
+   `TemplateVersion.referenceVideoDurationSec`. Validate verified duration/size/format limits
+   before reserving credits. See [REFERENCE_VIDEOS.md](./REFERENCE_VIDEOS.md).
+5. Resolve pricing:
    - Select the matching `ModelPrice` for resolution/audio/variant and effective window.
+   - Choose billable seconds from `billingBasis`: output, input, or input + output.
    - Compute provider cost in micro-USD.
    - Apply model-specific markup or platform default.
    - Convert to credits and apply `creditCostOverride` if set.
-5. Reject non-free generations with zero price.
-6. Reserve credits through `CreditsService.reserveCredits`.
-7. Create `Generation` with pricing snapshot and status `QUEUED`.
-8. Write an audit log.
-9. Start processing.
+6. Reject non-free generations with zero price.
+7. Reserve credits through `CreditsService.reserveCredits`.
+8. Create `Generation` with pricing snapshot and status `QUEUED`.
+9. Write an audit log.
+10. Start processing.
 
 Important: the reservation is not in the same database transaction as the generation create.
 If generation creation fails after reservation, the reservation can be orphaned. See
 [BILLING_AND_CREDITS.md](./BILLING_AND_CREDITS.md).
+
+## Provider selection
+
+`Model.providerKey` selects an adapter from the shared registry:
+
+| Provider | Submit/poll mechanism | Credential |
+| --- | --- | --- |
+| `FAL` | fal queue submit/status/result | `FAL_KEY` |
+| `KIE` | `jobs/createTask` then `jobs/recordInfo` | `KIE_KEY` |
+
+The sequence diagram below uses fal.ai as an example. KIE follows the same internal state
+machine but uses the KIE task endpoints and does not use a webhook receiver in this
+repository. The KIE key is sent as a Bearer token and is read from the environment only.
+
+User-facing errors are generic. Provider names, raw provider messages, keys, prompts, signed
+URLs, query secrets, data URIs, and raw URL values must not be returned or logged.
 
 ## API in-process path
 
@@ -152,6 +174,8 @@ The worker captures by writing a ledger row directly instead of calling
 | Failure | Current behavior |
 | --- | --- |
 | Missing `FAL_KEY` | Generation fails; credits refunded |
+| Missing `KIE_KEY` for a `KIE` model | Generation fails with a generic provider error; credits refunded |
+| Invalid reference-video duration or format | Rejected before credit reservation |
 | Provider submit error | API path fails immediately; worker path retries up to 5 times |
 | Provider timeout | API path fails after about 6 minutes; worker poll exhaustion fails |
 | No output URL | Generation fails and refunds |
@@ -256,5 +280,7 @@ LIMIT 50;
 
 - [ARCHITECTURE.md](./ARCHITECTURE.md)
 - [BILLING_AND_CREDITS.md](./BILLING_AND_CREDITS.md)
+- [PROVIDERS.md](./PROVIDERS.md)
+- [REFERENCE_VIDEOS.md](./REFERENCE_VIDEOS.md)
 - [OPERATIONS_RUNBOOK.md](./OPERATIONS_RUNBOOK.md)
-- [AI-Generation-Cost-Monetization.md](./AI-Generation-Cost-Monetization.md)
+- [AI-MONETZATION.md](./AI-MONETZATION.md)

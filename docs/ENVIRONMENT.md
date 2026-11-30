@@ -22,15 +22,15 @@ documentation and rotate any credential that has ever been committed.
 | `R2_PUBLIC_URL` | For uploads | Public base URL read by the storage service |
 | `FAL_KEY` | For generations | fal.ai API key |
 | `KIE_KEY` | For KIE generations | KIE API key used as the Bearer token; never stored in `ProviderConfig` |
-| `STRIPE_SECRET_KEY` | Yes | Stripe secret key; the API env schema requires it and provider construction fails without it |
+| `STRIPE_SECRET_KEY` | For Stripe | Stripe secret key; required when Stripe provider calls are exercised |
 | `STRIPE_WEBHOOK_SECRET` | For webhooks | Stripe webhook signing secret |
 | `FFMPEG_PATH` | For watermarking | Path to the ffmpeg binary; defaults to `ffmpeg` on PATH |
 | `FFPROBE_PATH` | For watermarking | Path to the ffprobe binary; defaults to `ffprobe` on PATH |
 | `WATERMARK_PATH` | For watermarking | Path to the watermark PNG asset; defaults to `assets/watermark.png` next to the app working directory |
 
-> Naming mismatch: `apps/api/.env.example` documents `R2_BUCKET` and
-> `R2_PUBLIC_BASE_URL`, but `StorageService` reads `R2_PUBLIC_BUCKET` and `R2_PUBLIC_URL`.
-> Set the names the code reads, or align the code and examples.
+> R2 naming: `StorageService` reads `R2_PUBLIC_BUCKET` and `R2_PUBLIC_URL`. The example file
+> also lists the legacy `R2_BUCKET` and `R2_PUBLIC_BASE_URL` names for compatibility and
+> discovery. Set the names the code reads.
 
 The API validates its environment at boot with `apps/api/src/config/env.schema.ts` and exits
 on invalid configuration. `DIRECT_URL` is used by Prisma CLI, not by the running API.
@@ -79,14 +79,18 @@ These variables must agree across services:
 - `DATABASE_URL` - API and worker must point at the same database.
 - `NEON_AUTH_BASE_URL` / `NEXT_PUBLIC_NEON_AUTH_BASE_URL` - must be the same Neon Auth project.
 - `WEB_ORIGIN` - must exactly match the deployed web origin (scheme, host, port).
-- `FAL_KEY` - API uses it for the legacy in-process path; worker uses it for provider calls.
+- `FAL_KEY` - API uses it for the in-process path; worker uses it for provider calls.
+- `KIE_KEY` - API and worker use it as the Bearer token for `KIE` models. It is not stored in
+  `ProviderConfig`.
 
 ## Secret handling
 
 - Never commit real credentials. Use placeholders such as `postgresql://user:password@host/db`.
 - Keep `.env` files out of version control.
-- Rotate any Neon password, R2 key, QStash token, fal.ai key, Stripe key, or cookie secret
-  that has appeared in a committed file or shared document.
+- Rotate any Neon password, R2 key, QStash token, fal.ai key, KIE key, Stripe key, or cookie
+  secret that has appeared in a committed file or shared document.
+- Never place provider keys in `ProviderConfig`, generation snapshots, logs, or user-facing
+  errors.
 - Use separate credentials per environment (local, staging, production).
 - Restrict R2 credentials to the specific bucket and required operations.
 - Store production secrets in AWS Secrets Manager or SSM Parameter Store, injected at
@@ -107,11 +111,13 @@ These variables must agree across services:
 - [ ] Web sign-in returns a token (`authClient.token()` is not `undefined`)
 - [ ] API accepts the token and creates a `Profile`
 - [ ] R2 presign and upload complete successfully
+- [ ] The selected provider key is present: `FAL_KEY` and/or `KIE_KEY`
 - [ ] Stripe webhook signature verification succeeds in test mode
 - [ ] No real secrets are present in tracked files
 
 ## Related documents
 
 - [GETTING_STARTED.md](./GETTING_STARTED.md)
+- [PROVIDERS.md](./PROVIDERS.md)
 - [SECURITY.md](./SECURITY.md)
 - [DEPLOYMENT.md](./DEPLOYMENT.md)

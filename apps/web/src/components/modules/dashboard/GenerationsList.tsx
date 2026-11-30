@@ -201,8 +201,7 @@ export function GenerationsList({
                           "Untitled video"}
                       </p>
                       <p className="truncate font-mono text-[10px] uppercase tracking-wider text-faint">
-                        {generation.templateVersion?.durationSeconds ?? 0}s ·{" "}
-                        {generation.modelId || "Model"}
+                        {generation.templateVersion?.durationSeconds ?? 0}s
                       </p>
                     </div>
                   </div>
@@ -211,8 +210,15 @@ export function GenerationsList({
                     <GenerationStatusBadge status={generation.status} />
                   </div>
 
-                  <div className="hidden text-xs text-muted md:block">
-                    {generation.providerKey || "—"}
+                  <div className="min-w-0 text-xs text-muted">
+                    <span className="block truncate text-foreground">
+                      {generation.templateVersion?.modelId ||
+                        generation.modelId ||
+                        "—"}
+                    </span>
+                    <span className="block truncate font-mono text-[10px] uppercase tracking-wider text-faint">
+                      {generation.providerKey || ""}
+                    </span>
                   </div>
 
                   <div className="text-xs text-muted">

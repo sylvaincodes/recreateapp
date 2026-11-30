@@ -1,7 +1,7 @@
 # Getting Started
 
 This guide runs the Recreate monorepo locally against Neon, Cloudflare R2, QStash, fal.ai,
-and Stripe test mode.
+KIE AI, and Stripe test mode.
 
 ## Prerequisites
 
@@ -10,8 +10,10 @@ and Stripe test mode.
 - A Neon PostgreSQL database with Neon Auth enabled
 - A Cloudflare R2 bucket and API token
 - An Upstash QStash instance and signing keys
-- A fal.ai API key
+- A fal.ai API key for `FAL` models
+- A KIE AI API key for `KIE` models
 - Stripe test keys (optional until billing is exercised)
+- `ffmpeg` / `ffprobe` available on PATH for watermarking
 
 ## Install
 
@@ -28,14 +30,15 @@ Each app reads its own `.env` from its working directory. Do not assume the root
 | --- | --- | --- |
 | API | `apps/api/.env` | `apps/api/.env.example` |
 | Worker | `apps/worker/.env` | see [ENVIRONMENT.md](./ENVIRONMENT.md) |
-| Web | `apps/web/.env.local` | root `.env.example` documents shared values |
+| Web | `apps/web/.env.local` | `apps/web/.env.example`; root `.env.example` documents shared values |
 
-At minimum, all services need the same `DATABASE_URL`, `FAL_KEY`, and `KIE_KEY` (the KIE key
-is required only when the KIE provider is enabled). The API and web need matching Neon Auth
-configuration. See [ENVIRONMENT.md](./ENVIRONMENT.md) for the full list.
+The API and worker must use the same database. The API and web must use matching Neon Auth
+configuration. Provider keys are needed only for providers you enable: `FAL_KEY` for `FAL`
+models and `KIE_KEY` for `KIE` models. The KIE key is a Bearer token and is never stored in
+the database. See [ENVIRONMENT.md](./ENVIRONMENT.md) and [PROVIDERS.md](./PROVIDERS.md).
 
-> Security: the repository's existing `.env.example` and `apps/worker/.env` have contained
-> live-looking credentials. Rotate those credentials and replace them with placeholders.
+> Security: use placeholders in tracked example files. If any local or committed `.env` file
+> has ever contained real credentials, rotate those credentials immediately.
 
 ## Database setup
 
@@ -47,13 +50,26 @@ pnpm --filter @repo/api prisma:migrate
 pnpm --filter @repo/api prisma:seed
 ```
 
-`prisma:seed` currently seeds the model registry only. Seed plans, credit packs, and
-billing price mappings explicitly:
+`prisma:seed` seeds the base model registry. To add the KIE video-to-video models and their
+prices, run:
+
+```bash
+pnpm --filter @repo/api prisma:seed:kie-v2v
+```
+
+Seed plans, credit packs, and billing price mappings explicitly:
 
 ```bash
 cd apps/api
 node prisma/seed-subscriptions.mjs
 node prisma/seed-billing-prices.mjs
+cd ../..
+```
+
+After changing shared code, rebuild `@repo/shared` before starting the apps:
+
+```bash
+pnpm --filter @repo/shared build
 ```
 
 The billing-price seed creates placeholder Stripe IDs. Replace them with real Stripe Price
@@ -97,6 +113,9 @@ UPDATE "Profile" SET role = 'ADMIN' WHERE email = 'you@example.com';
 5. Sign out and back in so the new role is picked up.
 6. Open http://localhost:3000/admin and confirm admin pages load.
 7. Seed a model price and platform pricing settings before attempting a generation.
+8. For reference-video models, confirm the model has `sourceVideoField` and verified
+   `referenceVideosLimits`, then use the template form to upload a test clip and auto-fill
+   `referenceVideoDurationSec`. See [REFERENCE_VIDEOS.md](./REFERENCE_VIDEOS.md).
 
 ## Common setup failures
 
@@ -109,6 +128,8 @@ UPDATE "Profile" SET role = 'ADMIN' WHERE email = 'you@example.com';
 | `Insufficient credits: no credit buckets available` | User has a cached balance but no credit bucket; grant credits through a pack or subscription |
 | Prisma cannot connect | Using the pooled URL for migrations; set `DIRECT_URL` to the direct Neon URL |
 | Uploads fail CORS | R2 bucket CORS does not allow `PUT`/`GET` from `WEB_ORIGIN` |
+| Generation fails as misconfigured | The selected provider key is missing or the model has no active matching price |
+| Reference-video upload is rejected | The clip exceeds the selected model's duration, size, or format limits |
 
 ## Useful commands
 
@@ -125,5 +146,7 @@ pnpm --filter @repo/api prisma:studio
 
 - [ARCHITECTURE.md](./ARCHITECTURE.md)
 - [DATABASE.md](./DATABASE.md)
+- [PROVIDERS.md](./PROVIDERS.md)
+- [REFERENCE_VIDEOS.md](./REFERENCE_VIDEOS.md)
 - [GENERATION_PIPELINE.md](./GENERATION_PIPELINE.md)
 - [TESTING.md](./TESTING.md)

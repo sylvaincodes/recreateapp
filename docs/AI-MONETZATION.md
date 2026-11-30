@@ -8,11 +8,11 @@ This document describes the pricing, credit monetization, and billing architectu
 
 The system provides end-to-end cost calculation for AI video generations:
 
-1. **Provider cost** — how much FAL (or another provider) charges for a generation, derived from `ModelPrice` records.
+1. **Provider cost** — how much the selected provider (fal.ai or KIE AI) charges for a generation, derived from `ModelPrice` records.
 2. **Platform markup** — a configurable percentage applied on top of provider cost (global default + optional per-model overrides).
 3. **Customer price** — provider cost plus markup, expressed in micro-USD.
 4. **Internal credits** — customer price converted to credits using the platform credit conversion rate (default: 100 credits = $1).
-5. **Credit reservation** — before a generation is submitted to FAL, the calculated credits are reserved from the user's balance.
+5. **Credit reservation** — before a generation is submitted to the selected provider, the calculated credits are reserved from the user's balance.
 6. **Credit reconciliation** — on success, reserved credits are spent; on failure, they are refunded.
 
 All calculations use **integer micro-USD arithmetic** to avoid floating-point errors. No floating-point math is used in any monetary calculation.
@@ -22,7 +22,7 @@ All calculations use **integer micro-USD arithmetic** to avoid floating-point er
 ## 2. Core Data Models
 
 ### 2.1 Model
-Represents a registered FAL provider endpoint (e.g., Kling O3 Standard Video Edit, Seedance 2.5 Reference to Video). There are 16 existing models; none are created, duplicated, renamed, or deleted by this system.
+Represents a registered provider endpoint from `FAL` or `KIE` (e.g., Kling O3 Standard Video Edit, Seedance 2.5 Reference to Video). The system does not create, duplicate, rename, or delete models as part of billing. See [PROVIDERS.md](./PROVIDERS.md).
 
 ### 2.2 ModelPrice
 Versioned, dimensioned provider pricing. Each record stores the cost of **one billing unit** in micro-USD.
@@ -30,7 +30,7 @@ Versioned, dimensioned provider pricing. Each record stores the cost of **one bi
 | Field | Type | Description |
 |-------|------|-------------|
 | `pricingType` | `PER_SECOND` \| `PER_VIDEO` \| `PER_MEGAPIXEL` \| `PER_1K_TOKENS` \| `CUSTOM` | What one billing unit represents |
-| `billingBasis` | `OUTPUT` \| `INPUT` \| `INPUT_AND_OUTPUT` | Whether input, output, or both are billed |
+| `billingBasis` | `OUTPUT` \| `INPUT` \| `INPUT_AND_OUTPUT` | Authoritative choice of output, input, or input + output seconds; no `BOTH` alias |
 | `resolution` | `string?` | Optional resolution dimension (e.g., `1920x1080`) |
 | `audio` | `boolean?` | Optional audio dimension |
 | `pricePerUnitMicros` | `int` | Price per billing unit in micro-USD (1 USD = 1,000,000) |
@@ -47,7 +47,7 @@ Versioned platform-wide credit economy configuration.
 | Field | Type | Default |
 |-------|------|---------|
 | `creditsPerUsd` | `int` | 100 |
-| `defaultMarkupPercent` | `int` | 30 |
+| `defaultMarkupPercent` | `int` | 30 in schema; current dev setting is 50 |
 | `effectiveFrom` | `datetime` | — |
 | `effectiveTo` | `datetime?` | — |
 
@@ -72,19 +72,46 @@ All calculations use **precise integer arithmetic** (BigInt internally) to avoid
 ### 3.1 Provider Cost
 
 ```
-billableUnits = f(pricingType, durationSeconds, resolution, tokenCount)
-costMicros = ceil(pricePerUnitMicros × billableUnits × billingMultiplier)
+billable = billableSecondsForBasis(billingBasis, inputSeconds, outputSeconds)
+billableUnits = f(pricingType, billable.billableUnits, resolution, tokenCount)
+costMicros = ceil(pricePerUnitMicros × billableUnits)
 ```
+
+| `billingBasis` | Billable seconds |
+|----------------|------------------|
+| `OUTPUT` | `outputSeconds` |
+| `INPUT` | `inputSeconds` |
+| `INPUT_AND_OUTPUT` | `inputSeconds + outputSeconds` |
 
 | Pricing Type | Billable Units |
 |--------------|----------------|
-| `PER_SECOND` | `durationSeconds` |
+| `PER_SECOND` | the selected billable seconds |
 | `PER_VIDEO` | `1` (flat per video) |
 | `PER_MEGAPIXEL` | `resolution width × height / 1,000,000` |
 | `PER_1K_TOKENS` | `tokenCount / 1000` |
 | `CUSTOM` | `1` (custom logic via `pricingConfig`) |
 
-`billingMultiplier` is `2` for `INPUT_AND_OUTPUT`, otherwise `1`.
+`inputSeconds` comes from `TemplateVersion.referenceVideoDurationSec` when the template has
+a source video. `outputSeconds` comes from `TemplateVersion.durationSec`.
+
+`pricingConfig.rules` can override the default behavior for verified provider modes:
+
+- `mode: "per_second"` uses `rateMicros` with the selected billable seconds.
+- `mode: "separate"` uses `inputRateMicros` and `outputRateMicros`.
+- `mode: "fixed"` uses `fixedMicros` or `rateMicros`.
+- `when.hasReferenceVideo` selects the rule only when a source video is present.
+
+The earlier `seconds` rule key is normalized for legacy seeded rows. New configs use
+`billingBasis` and `mode`. See
+[REFERENCE_VIDEOS.md](./REFERENCE_VIDEOS.md) for verified rules.
+
+Current verified examples:
+
+| Model family | With reference video |
+|--------------|----------------------|
+| Seedance 2 / 2 Fast / 2 Mini | with-video rate × (input + output) seconds |
+| Seedance 2.5 / 2.5 Flash | with-video rate × (input + output) seconds |
+| Gemini Omni 1.2 Flash video edit | input-only rate × input duration |
 
 ### 3.2 Customer Price (with Markup)
 
@@ -112,6 +139,9 @@ Where `creditsPerUsd` comes from `PlatformPricingSettings` (default: 100).
 | Markup | 30% |
 | Customer price | ceil(4,730,000 × 130 / 100) = 6,149,000 micros = $6.149 |
 | Credits (100 = $1) | ceil(6,149,000 × 100 / 1,000,000) = ceil(614.9) = **615 credits** |
+
+This example uses the schema default 30% for illustration. The current dev platform setting
+is 50%; the effective setting is snapshotted on every generation.
 
 ---
 
@@ -146,20 +176,23 @@ When a user submits a generation:
 
 1. **Load** the template and its published version
 2. **Validate** requested settings against model capabilities AND template-configured allowed settings
-3. **Resolve pricing** using `resolvePricingSnapshot()`:
+3. **Resolve input context** from `sourceVideoField`, `previewAssetId`, and
+   `TemplateVersion.referenceVideoDurationSec`, then validate verified reference-video limits
+4. **Resolve pricing** using `resolvePricingSnapshot()`:
    - Find applicable `ModelPrice`
+   - Choose billable seconds from `billingBasis` or a matching `pricingConfig` rule
    - Apply markup (model-specific > global default)
    - Convert to credits using current platform settings
-4. **Snapshot** all pricing data onto the `Generation` record:
+5. **Snapshot** all pricing data onto the `Generation` record:
    - `providerCostMicros`
    - `customerPriceMicros`
    - `creditsPerUsd`
    - `markupPercent`
    - `pricingSnapshot` JSON (full calculation details including `accessLevel`, matched price ID, variant key, pricing settings version ID)
-5. **Reserve credits** (skip if `creditsCharged === 0`, e.g., FREE templates)
-6. **Submit to FAL**
-7. **On success:** `creditsSpent = creditsReserved`, mark generation `COMPLETED`
-8. **On failure:** Refund reserved credits, mark generation `FAILED`
+6. **Reserve credits** (skip if `creditsCharged === 0`, e.g., FREE templates)
+7. **Submit to the selected provider** (`FAL` or `KIE`)
+8. **On success:** `creditsSpent = creditsReserved`, mark generation `COMPLETED`
+9. **On failure:** Refund reserved credits, mark generation `FAILED`
 
 Frontend-sent pricing values are **never trusted**. All pricing is recalculated from authoritative database records.
 
@@ -176,6 +209,8 @@ Frontend-sent pricing values are **never trusted**. All pricing is recalculated 
   "accessLevel": "PAID",
   "settings": {
     "duration": 10,
+    "referenceVideoDurationSec": 8,
+    "hasReferenceVideo": true,
     "resolution": "720p",
     "audio": false,
     "aspectRatio": "9:16"
@@ -207,7 +242,8 @@ Frontend-sent pricing values are **never trusted**. All pricing is recalculated 
 }
 ```
 
-The preview updates dynamically in the admin UI when model, resolution, duration, audio, or access level changes.
+The preview updates dynamically in the admin UI when model, resolution, output duration,
+reference-video duration, audio, or access level changes.
 
 ---
 
@@ -227,7 +263,8 @@ The admin template form (`/admin/templates/new` and `/admin/templates/[id]`):
   - Credit conversion rate
   - Markup percentage
 
-The resolved cost recalculates automatically when model, resolution, duration, audio, or access level changes.
+The resolved cost recalculates automatically when model, resolution, output duration,
+reference-video duration, audio, or access level changes.
 
 ### 7.2 Model Pricing Management
 
@@ -247,7 +284,7 @@ A warning banner appears for active models without any pricing configuration.
 
 Admins can configure:
 - Credits per USD (default: 100)
-- Default platform markup percentage (default: 30%)
+- Default platform markup percentage (schema default: 30%; current dev setting: 50%)
 
 Changes create a new versioned record; previous versions are preserved for historical billing reconstruction.
 
@@ -280,6 +317,7 @@ Every `Generation` record stores a complete pricing snapshot:
 - **No ambiguous matches:** If multiple price records match, the latest `effectiveFrom` wins.
 - **No arbitrary formula execution:** `pricingConfig` is stored as JSON but never executed.
 - **No frontend-trusted pricing:** All pricing is recalculated server-side from database records.
+- **No guessed reference-video limits:** Input validation runs only from verified model limits.
 - **FREE templates still calculate provider cost:** Visible to admin, but user pays 0 credits.
 - **Models without pricing can remain active:** They can be inspected and configured, but cannot be used for PAID generation until pricing is added.
 
@@ -294,6 +332,10 @@ Every `Generation` record stores a complete pricing snapshot:
 - Generation snapshot columns (`customerPriceMicros`, `creditsPerUsd`, `markupPercent`, `pricingSnapshot`)
 
 No existing `Model` records are modified. No existing `ModelPrice` data is destroyed.
+
+`20261130120000_add_template_reference_video_duration` adds
+`TemplateVersion.referenceVideoDurationSec`. It is the authoritative input duration for
+models billed on `INPUT` or `INPUT_AND_OUTPUT`. Legacy `modelParams` values remain a fallback.
 
 ### Seeding
 **No provider prices are seeded.** The supplied reference prices (Kling O3 Standard/Pro audio variants, Seedance 2.5 resolution variants) are for manual verification only. Admins must configure and activate verified pricing through the ModelsManager UI.
@@ -318,12 +360,16 @@ Test coverage includes:
 12. Pricing snapshot integrity on Generation records
 13. Versioned settings: old generations retain original pricing
 14. Frontend price manipulation prevention (all pricing recalculated server-side)
+15. `OUTPUT`, `INPUT`, and `INPUT_AND_OUTPUT` billing-basis calculations
+16. Reference-video context resolution and legacy `modelParams` fallback
+17. Verified Seedance and Gemini reference-video billing rules
+18. Reference-video metadata validation before credit reservation
 
 ---
 
 ## 12. Future Work
 
-- **Actual usage reconciliation:** If FAL provides reliable billing information for specific endpoints, reconcile estimated provider cost against actual usage.
+- **Actual usage reconciliation:** If fal.ai or KIE provides reliable billing information for specific endpoints, reconcile estimated provider cost against actual usage.
 - **Advanced credit cost override:** Reintroduce as a separate admin capability with reason, audit trail, and snapshot visibility.
 - **Model-specific markup UI:** Dedicated interface for managing per-model markup overrides.
 - **Pricing settings history UI:** Visual timeline of platform pricing changes.
@@ -334,5 +380,7 @@ Test coverage includes:
 - [Plans and pricing](./PLANS_AND_PRICING.md)
 - [Billing and credits](./BILLING_AND_CREDITS.md)
 - [Generation pipeline](./GENERATION_PIPELINE.md)
+- [Providers](./PROVIDERS.md)
+- [Reference videos](./REFERENCE_VIDEOS.md)
 - [Database](./DATABASE.md)
 

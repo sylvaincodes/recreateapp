@@ -52,6 +52,7 @@ export function GenerationVideoModal({
     "Untitled video"
   const hasVideo = Boolean(generation.outputUrl)
   const activeMode = hasVideo ? mode : "details"
+  const isPlayer = activeMode === "player"
   const inputs = Object.entries(generation.inputValuesJson ?? {}).filter(
     ([key]) => !key.startsWith("_"),
   )
@@ -69,8 +70,19 @@ export function GenerationVideoModal({
     }`
 
   return (
-    <Modal open={open} onClose={onClose} title={title} closeOnEscape>
-      <div className="flex h-full flex-col gap-5">
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={title}
+      closeOnEscape
+      panelClassName={isPlayer ? "max-w-[min(1100px,94vw)]" : undefined}
+      bodyClassName={
+        isPlayer ? "flex-1 min-h-0 overflow-hidden p-4" : undefined
+      }
+    >
+      <div
+        className={`flex min-h-0 flex-col ${isPlayer ? "h-full gap-3" : "gap-5"}`}
+      >
         {hasVideo && (
           <div className="flex flex-wrap items-center gap-2 border-b border-line pb-4">
             <button
@@ -101,15 +113,16 @@ export function GenerationVideoModal({
           </div>
         )}
 
-        {activeMode === "player" ? (
+        {isPlayer ? (
           <div className="flex min-h-0 flex-1 flex-col gap-3">
-            <div className="w-full overflow-hidden rounded-xl border border-line bg-black">
+            <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-line bg-black">
               <video
-                className="max-h-[62vh] w-full"
+                className="absolute inset-0 h-full w-full object-contain"
                 controls
                 autoPlay
                 playsInline
                 preload="metadata"
+                aria-label={title}
                 poster={posterUrl ?? undefined}
               >
                 <source src={generation.outputUrl ?? undefined} type="video/mp4" />

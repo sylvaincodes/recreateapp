@@ -82,6 +82,13 @@ describe("GenerationsList video actions", () => {
     expect(screen.getByText("on a stage")).toBeInTheDocument()
   })
 
+  it("shows the model and provider in the Model column", () => {
+    renderList()
+
+    expect(screen.getByText("bytedance/seedance-2-mini")).toBeInTheDocument()
+    expect(screen.getByText("KIE")).toBeInTheDocument()
+  })
+
   it("downloads the video directly from the row", async () => {
     const user = userEvent.setup()
     renderList()
