@@ -2,6 +2,76 @@
 
 Template-first AI video generation SaaS platform.
 
+## Screenshots
+
+Click a preview to open the full-size image, or expand a panel below to view it inline.
+
+| Home | User dashboard |
+| --- | --- |
+| <a href="assets/home.png"><img src="assets/home.png" alt="Recreate home page" width="420"></a> | <a href="assets/user-dashboard.png"><img src="assets/user-dashboard.png" alt="Recreate user dashboard" width="420"></a> |
+
+| Video generation | Templates |
+| --- | --- |
+| <a href="assets/video-generation.png"><img src="assets/video-generation.png" alt="Recreate video generation form" width="420"></a> | <a href="assets/templates.png"><img src="assets/templates.png" alt="Recreate template gallery" width="420"></a> |
+
+| Models | Admin dashboard |
+| --- | --- |
+| <a href="assets/models.png"><img src="assets/models.png" alt="Recreate model picker" width="420"></a> | <a href="assets/admin-dashboard.png"><img src="assets/admin-dashboard.png" alt="Recreate admin dashboard" width="420"></a> |
+
+<details name="recreate-screenshots" open>
+<summary><strong>Home</strong></summary>
+
+![Recreate home page](assets/home.png)
+
+Marketing home page with product positioning and primary calls to action.
+
+</details>
+
+<details name="recreate-screenshots">
+<summary><strong>User dashboard</strong></summary>
+
+![Recreate user dashboard](assets/user-dashboard.png)
+
+Signed-in dashboard with credits, generations, and template entry points.
+
+</details>
+
+<details name="recreate-screenshots">
+<summary><strong>Video generation</strong></summary>
+
+![Recreate video generation form](assets/video-generation.png)
+
+Template-driven generation form with inputs, pricing, and generation status.
+
+</details>
+
+<details name="recreate-screenshots">
+<summary><strong>Templates</strong></summary>
+
+![Recreate template gallery](assets/templates.png)
+
+Browse published templates and open the generate flow.
+
+</details>
+
+<details name="recreate-screenshots">
+<summary><strong>Models</strong></summary>
+
+![Recreate model picker](assets/models.png)
+
+Admin model management and provider capabilities.
+
+</details>
+
+<details name="recreate-screenshots">
+<summary><strong>Admin dashboard</strong></summary>
+
+![Recreate admin dashboard](assets/admin-dashboard.png)
+
+Admin overview for platform operations and moderation.
+
+</details>
+
 ## What is in this repository
 
 Recreate is a pnpm/Turborepo monorepo with a Next.js web app, a NestJS API, a NestJS

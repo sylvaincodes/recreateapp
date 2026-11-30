@@ -243,9 +243,17 @@ export function TemplateGallery({
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         title={generatingTemplate?.activeVersion?.name || "Generate Video"}
+        closeOnEscape
+        heightClassName="h-[min(92dvh,920px)]"
+        panelClassName="max-w-[min(1180px,96vw)]"
+        bodyClassName="min-h-0 overflow-y-auto p-4 sm:p-6 lg:overflow-hidden"
       >
         {generatingTemplate && (
-          <GenerationForm template={generatingTemplate} onClose={() => setModalOpen(false)} />
+          <GenerationForm
+            template={generatingTemplate}
+            variant="modal"
+            onClose={() => setModalOpen(false)}
+          />
         )}
       </Modal>
     </div>

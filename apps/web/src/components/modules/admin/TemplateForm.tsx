@@ -53,7 +53,6 @@ import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
   useEffect,
-  useMemo,
   useReducer,
   useRef,
   useState,
@@ -242,10 +241,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
 
   const selectedModel = models.find((model) => model.id === modelId)
   const capabilities = capabilitiesOf(selectedModel)
-  const referenceVideoLimits = useMemo(
-    () => resolveReferenceVideoLimits(capabilities),
-    [capabilities],
-  )
+  const referenceVideoLimits = resolveReferenceVideoLimits(capabilities)
   const hasReferenceVideo = Boolean(capabilities.sourceVideoField && previewAssetId)
 
   const aspectRatioOptions =

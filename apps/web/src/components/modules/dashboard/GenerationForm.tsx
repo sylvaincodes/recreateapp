@@ -40,6 +40,7 @@ type TemplateInputField = {
 
 type GenerationFormProps = {
   template: AdminTemplate
+  variant?: "page" | "modal"
   onClose?: () => void
 }
 
@@ -83,7 +84,8 @@ function getGenerationErrorMessage(error: unknown): string {
   return "Failed to start generation"
 }
 
-export function GenerationForm({ template }: GenerationFormProps) {
+export function GenerationForm({ template, variant = "page" }: GenerationFormProps) {
+  const isModal = variant === "modal"
 
   const version = template.activeVersion
   const capabilities = (version?.capabilities ?? null) as ModelCapabilities | null
@@ -274,32 +276,51 @@ export function GenerationForm({ template }: GenerationFormProps) {
   }
 
   return (
-    <div className="flex flex-col h-full max-h-[85vh] gap-4 my-4">
-       {error && (
-            <div className="rounded-lg border border-red-500/25 bg-red-500/10 p-3 text-sm text-red-400 mb-4">
-              {error}
-            </div>
-        )}
-      {/* Header */}
-      <div className="flex flex-col gap-2 pb-4 border-b border-line">
-        <span className="font-mono text-xs uppercase tracking-[0.24em] text-accent">
-          Create Video
-        </span>
-        <h2 className="font-display text-xl font-semibold tracking-tight text-foreground">
-          {version.name}
-        </h2>
-        <p className="text-sm text-muted">
-          {version.description ?? "Generate a video from this template."}
-        </p>
-      </div>
+    <div
+      className={
+        isModal
+          ? "flex min-h-full flex-col gap-3 lg:h-full"
+          : "my-4 flex h-full max-h-[85vh] flex-col gap-4"
+      }
+    >
+      {error && (
+        <div className="rounded-lg border border-red-500/25 bg-red-500/10 p-3 text-sm text-red-400">
+          {error}
+        </div>
+      )}
 
+      {!isModal && (
+        <div className="flex flex-col gap-2 border-b border-line pb-4">
+          <span className="font-mono text-xs uppercase tracking-[0.24em] text-accent">
+            Create Video
+          </span>
+          <h2 className="font-display text-xl font-semibold tracking-tight text-foreground">
+            {version.name}
+          </h2>
+          <p className="text-sm text-muted">
+            {version.description ?? "Generate a video from this template."}
+          </p>
+        </div>
+      )}
 
-      {/* Main grid: Left = inputs (2 cols), Right = actions + status (1 col) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 h-full">
+      {/* Main grid: Left = inputs, Right = actions + status */}
+      <div
+        className={
+          isModal
+            ? "grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]"
+            : "grid h-full grid-cols-1 gap-6 lg:grid-cols-3"
+        }
+      >
         {/* Left Column: Text Inputs */}
-        <div className="lg:col-span-2 flex flex-col gap-4 h-full">
-          <div className="rounded-xl border border-line bg-surface p-4">
-            <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-line/50 bg-surface-2/30 mb-4">
+        <div
+          className={
+            isModal
+              ? "flex min-h-0 flex-col gap-3 lg:overflow-y-auto lg:pr-1"
+              : "flex h-full flex-col gap-4 lg:col-span-2"
+          }
+        >
+          <div className={`rounded-xl border border-line bg-surface ${isModal ? "p-3" : "p-4"}`}>
+            <div className={`flex items-center gap-2 rounded-lg border border-line/50 bg-surface-2/30 px-3 py-2 ${isModal ? "mb-3" : "mb-4"}`}>
               <TextIcon className="h-4 w-4 text-accent" />
               <span className="font-mono text-[10px] uppercase tracking-wider text-accent">
                 Text Prompts
@@ -307,7 +328,7 @@ export function GenerationForm({ template }: GenerationFormProps) {
             </div>
 
             {promptFields.length > 0 ? (
-              <div className="space-y-3">
+              <div className={isModal ? "grid gap-3 sm:grid-cols-2" : "space-y-3"}>
                 {promptFields.map((field) => {
                   const value = formValues[field.key]
 
@@ -334,14 +355,14 @@ export function GenerationForm({ template }: GenerationFormProps) {
                 })}
               </div>
             ) : (
-              <div className="flex items-center justify-center py-8 text-muted text-sm">
+              <div className={`flex items-center justify-center text-sm text-muted ${isModal ? "py-4" : "py-8"}`}>
                 No text inputs configured for this template
               </div>
             )}
           </div>
 
-          <div className="rounded-xl border border-line bg-surface p-4">
-            <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-line/50 bg-surface-2/30 mb-4">
+          <div className={`rounded-xl border border-line bg-surface ${isModal ? "p-3" : "p-4"}`}>
+            <div className={`flex items-center gap-2 rounded-lg border border-line/50 bg-surface-2/30 px-3 py-2 ${isModal ? "mb-3" : "mb-4"}`}>
               <ImageIcon className="h-4 w-4 text-accent" />
               <span className="font-mono text-[10px] uppercase tracking-wider text-accent">
                 Reference Images
@@ -349,7 +370,7 @@ export function GenerationForm({ template }: GenerationFormProps) {
             </div>
 
             {imageFields.length > 0 ? (
-              <div className="space-y-3">
+              <div className={isModal ? "grid gap-3 sm:grid-cols-2" : "space-y-3"}>
                 {imageFields.map((field) => {
                   const value = formValues[field.key]
 
@@ -376,7 +397,7 @@ export function GenerationForm({ template }: GenerationFormProps) {
                 })}
               </div>
             ) : (
-              <div className="flex items-center justify-center py-8 text-muted text-sm">
+              <div className={`flex items-center justify-center text-sm text-muted ${isModal ? "py-4" : "py-8"}`}>
                 No reference images configured for this template
               </div>
             )}
@@ -386,9 +407,15 @@ export function GenerationForm({ template }: GenerationFormProps) {
         </div>
 
         {/* Right Column: Actions & Status */}
-        <div className="flex flex-col gap-4 h-full">
+        <div
+          className={
+            isModal
+              ? "flex min-h-0 flex-col gap-3 lg:h-full"
+              : "flex h-full flex-col gap-4"
+          }
+        >
           {/* Credit info */}
-          <div className="rounded-xl border border-line bg-surface p-4">
+          <div className={`rounded-xl border border-line bg-surface ${isModal ? "p-3" : "p-4"}`}>
             <div className="flex items-center justify-between mb-4">
               <span className="font-mono text-[10px] uppercase tracking-wider text-faint">
                 Pricing
@@ -476,7 +503,9 @@ export function GenerationForm({ template }: GenerationFormProps) {
               </span>
             </Button>
             {/* Generation status & result */}
-            <div className="flex-1 rounded-xl border border-line bg-surface p-4">
+            <div
+              className={`min-h-0 flex-1 rounded-xl border border-line bg-surface ${isModal ? "overflow-y-auto p-3" : "p-4"}`}
+            >
               <div className="flex items-center justify-between mb-3">
                 <span className="font-mono text-[10px] uppercase tracking-wider text-faint">
                   Status
@@ -500,7 +529,7 @@ export function GenerationForm({ template }: GenerationFormProps) {
                       </div>
                       <div className="relative aspect-[16/9] w-full overflow-hidden rounded-xl border border-line bg-surface-2">
                         <video
-                          className="h-full w-full object-cover"
+                          className="h-full w-full object-contain"
                           autoPlay
                           loop
                           muted
@@ -613,14 +642,14 @@ export function GenerationForm({ template }: GenerationFormProps) {
                   )}
 
                   {!generation && (
-                    <div className="flex flex-col items-center justify-center py-12 text-muted">
+                    <div className={`flex flex-col items-center justify-center text-muted ${isModal ? "py-6" : "py-12"}`}>
                       <Play className="h-8 w-8 text-muted/50" />
                       <p className="text-xs mt-2">Fill inputs above and click Generate to start rendering</p>
                     </div>
                   )}
                 </div>
               ) : (
-                <div className="flex flex-col items-center justify-center py-12 text-muted">
+                <div className={`flex flex-col items-center justify-center text-muted ${isModal ? "py-6" : "py-12"}`}>
                   <Play className="h-8 w-8 text-muted/50" />
                   <p className="text-xs mt-2">Configure inputs above and click Generate to start rendering</p>
                 </div>

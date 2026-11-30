@@ -1,7 +1,7 @@
 "use client"
 
 import { Download, Info, Play } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import type { ReactNode } from "react"
 import type { AdminGeneration } from "@repo/shared"
 import { downloadVideo, videoFileName } from "@/lib/download-video"
@@ -36,13 +36,13 @@ export function GenerationVideoModal({
   initialMode = "player",
   posterUrl,
 }: GenerationVideoModalProps) {
-  const [mode, setMode] = useState(initialMode)
+  const modeKey = `${generation?.id ?? ""}|${open ? "open" : "closed"}|${initialMode}`
+  const [modeState, setModeState] = useState({ key: modeKey, mode: initialMode })
+  const mode = modeState.key === modeKey ? modeState.mode : initialMode
 
-  useEffect(() => {
-    if (open) {
-      setMode(initialMode)
-    }
-  }, [open, initialMode, generation?.id])
+  const setMode = (nextMode: "player" | "details") => {
+    setModeState({ key: modeKey, mode: nextMode })
+  }
 
   if (!generation) return null
 
