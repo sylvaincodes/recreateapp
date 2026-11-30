@@ -3,9 +3,16 @@ const METADATA_TIMEOUT_MS = 5000
 export type VideoMetadata = {
   durationSec: number | null
   aspectRatio: string | null
+  width: number | null
+  height: number | null
 }
 
-const EMPTY_METADATA: VideoMetadata = { durationSec: null, aspectRatio: null }
+const EMPTY_METADATA: VideoMetadata = {
+  durationSec: null,
+  aspectRatio: null,
+  width: null,
+  height: null,
+}
 
 /**
  * Normalize a browser-reported video duration into the integer form field.
@@ -105,15 +112,18 @@ export function readVideoMetadata(
 
     const onMetadata = (event: Event) => {
       const durationSec = ceilVideoDurationSec(video.duration)
-      const aspectRatio = aspectRatioFromDimensions(
-        video.videoWidth,
-        video.videoHeight,
-      )
+      const width = video.videoWidth > 0 ? video.videoWidth : null
+      const height = video.videoHeight > 0 ? video.videoHeight : null
+      const aspectRatio =
+        width !== null && height !== null
+          ? aspectRatioFromDimensions(width, height)
+          : null
+      const metadata: VideoMetadata = { durationSec, aspectRatio, width, height }
       // durationchange can briefly report Infinity; keep waiting for real
       // metadata unless we already have usable dimensions.
-      if (durationSec !== null) finish({ durationSec, aspectRatio })
+      if (durationSec !== null) finish(metadata)
       else if (event.type === "loadedmetadata" && aspectRatio !== null) {
-        finish({ durationSec: null, aspectRatio })
+        finish(metadata)
       }
     }
     const onFailure = () => finish(EMPTY_METADATA)

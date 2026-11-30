@@ -12,8 +12,10 @@ import {
   compilePrompt,
   resolvePricingSnapshot,
   resolveReferenceImageLimits,
+  resolveReferenceVideoLimits,
   resolveTemplatePricingContext,
   validateReferenceImageMetadata,
+  validateReferenceVideoMetadata,
   validateTemplateBindings,
   type ModelCapabilities,
   type PricingSnapshot,
@@ -146,6 +148,15 @@ export class GenerationsService {
       referenceVideoDurationSec: (version as any).referenceVideoDurationSec,
       modelParams: (version as any).modelParams,
     });
+
+    // Reject invalid reference-video durations before reserving credits.
+    if (pricingContext.hasReferenceVideo) {
+      const issue = validateReferenceVideoMetadata(
+        resolveReferenceVideoLimits(capabilities),
+        { durationSec: pricingContext.referenceVideoSeconds },
+      )[0];
+      if (issue) throw new BadRequestException(issue.message);
+    }
 
     // Validate bindings
     const { issues } = validateTemplateBindings(

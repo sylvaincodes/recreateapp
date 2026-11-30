@@ -5,6 +5,9 @@ import {
   referenceImageLimitsSchema,
   type ReferenceImageLimits,
 } from './reference-images.js';
+import {
+  type ReferenceVideoLimits,
+} from './reference-videos.js';
 import { slugSchema } from './slug.js';
 import { providerKeySchema, type ProviderKey } from './video/providers/provider-key.js';
 
@@ -13,6 +16,7 @@ export * from './pricing.js';
 export * from './pricing-rules.js';
 export * from './provider-settings.js';
 export * from './reference-images.js';
+export * from './reference-videos.js';
 export * from './slug.js';
 export {
   providerKeySchema,
@@ -510,6 +514,8 @@ export interface ModelCapabilities {
   promptField: string;
   sourceVideoField?: string | null;
   sourceVideoIsArray: boolean;
+  maxReferenceVideos?: number | null;
+  referenceVideosLimits?: ReferenceVideoLimits | null;
   negativePromptField?: string | null;
   aspectRatioField?: string | null;
   durationField?: string | null;

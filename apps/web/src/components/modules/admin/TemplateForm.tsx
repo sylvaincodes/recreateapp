@@ -4,8 +4,8 @@ import { BusyOverlay } from "@/components/ui"
 import { uploadAdminAsset } from "@/lib/admin-upload"
 import { api, ApiError } from "@/lib/api"
 import {
-  detectedDurationForAsset,
   readVideoMetadata,
+  type VideoMetadata,
 } from "@/lib/read-video-duration"
 import {
   fieldPathForServerIssue,
@@ -38,17 +38,22 @@ import {
   compilePrompt,
   createTemplateSchema,
   describeReferenceImageLimits,
+  describeReferenceVideoLimits,
   extractPlaceholders,
   groupModelPickerItems,
   normalizeSlug,
   providerLabel,
+  referenceVideoAccept,
   resolveReferenceImageLimits,
+  resolveReferenceVideoLimits,
+  validateReferenceVideoMetadata,
   type ModelPickerItem,
 } from "@repo/shared"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
   useEffect,
+  useMemo,
   useReducer,
   useRef,
   useState,
@@ -72,8 +77,10 @@ const DEFAULT_DURATIONS = [5, 10]
 const DEFAULT_PROMPT =
   "Cinematic 8k shot of {{subject}} in {{environment}}, slow motion {{camera_motion}}, dramatic volumetric lighting, photorealistic."
 
+const EMPTY_CAPABILITIES: Partial<ModelCapabilities> = {}
+
 function capabilitiesOf(model?: ProviderModel): Partial<ModelCapabilities> {
-  return (model?.capabilities ?? {}) as Partial<ModelCapabilities>
+  return (model?.capabilities ?? EMPTY_CAPABILITIES) as Partial<ModelCapabilities>
 }
 
 function formatMicros(value: number | null | undefined): string {
@@ -235,6 +242,10 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
 
   const selectedModel = models.find((model) => model.id === modelId)
   const capabilities = capabilitiesOf(selectedModel)
+  const referenceVideoLimits = useMemo(
+    () => resolveReferenceVideoLimits(capabilities),
+    [capabilities],
+  )
   const hasReferenceVideo = Boolean(capabilities.sourceVideoField && previewAssetId)
 
   const aspectRatioOptions =
@@ -377,6 +388,13 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
     referenceVideoDurationSec,
     api,
   ])
+
+  // Re-check the entered duration when the selected model's limits change.
+  useEffect(() => {
+    if (getValues("referenceVideoDurationSec") !== undefined) {
+      void trigger("referenceVideoDurationSec")
+    }
+  }, [getValues, referenceVideoLimits, trigger])
 
   useEffect(() => {
     let cancelled = false
@@ -596,6 +614,33 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
   const handleUpload = async (target: UploadTarget, file?: File) => {
     if (!file || activeUpload) return
 
+    if (target === "preview" && !modelId) {
+      setNotice("Select a model before uploading a reference video.")
+      return
+    }
+
+    let metadata: VideoMetadata | null = null
+    if (target === "preview") {
+      metadata = await readVideoMetadata(file)
+      const format =
+        (["mp4", "mov", "mkv", "webm"] as const).find((candidate) =>
+          file.name.toLowerCase().endsWith(`.${candidate}`),
+        ) ?? null
+      const issues = validateReferenceVideoMetadata(referenceVideoLimits, {
+        durationSec: metadata.durationSec,
+        width: metadata.width,
+        height: metadata.height,
+        aspectRatio: metadata.aspectRatio,
+        format,
+        mimeType: file.type,
+        size: file.size,
+      })
+      if (issues.length > 0) {
+        setNotice(issues[0].message)
+        return
+      }
+    }
+
     const controller = new AbortController()
     uploadAbortRef.current = controller
     setActiveUpload(target)
@@ -605,9 +650,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
     const dispatch = target === "preview" ? dispatchPreview : dispatchPoster
     dispatch({ type: "start", fileName: file.name })
 
-    // Read duration in parallel with the upload so it never delays the request.
-    const durationPromise =
-      target === "preview" ? readVideoDurationSec(file) : null
+    if (target === "preview") setDetectedPreviewAspectRatio(null)
 
     try {
       const result = await uploadAdminAsset(
@@ -632,22 +675,16 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
         setValue("previewAssetId", result.assetId, { shouldValidate: true })
         setPreviewUrl(result.previewUrl)
 
-        if (durationPromise) {
-          void durationPromise.then((rawSeconds) => {
-            const seconds = detectedDurationForAsset(
-              rawSeconds,
-              getValues("previewAssetId"),
-              result.assetId,
+        if (metadata) {
+          if (metadata.aspectRatio) {
+            setDetectedPreviewAspectRatio(metadata.aspectRatio)
+          }
+          const seconds = metadata.durationSec
+          if (seconds === null) {
+            setNotice(
+              "Couldn't read the video duration. Enter the reference duration manually.",
             )
-            if (seconds === null) {
-              // Only warn when this is still the current preview upload.
-              if (getValues("previewAssetId") === result.assetId) {
-                setNotice(
-                  "Couldn't read the video duration. Enter the reference duration manually.",
-                )
-              }
-              return
-            }
+          } else {
             setValue("referenceVideoDurationSec", seconds, {
               shouldValidate: true,
               shouldDirty: true,
@@ -655,7 +692,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
             setNotice(
               `Reference duration set from the uploaded video (${seconds}s). Adjust it if needed.`,
             )
-          })
+          }
         }
       }
     } catch (err) {
@@ -949,10 +986,18 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                   />
                   <label
                     className={`inline-flex shrink-0 items-center rounded-xl border border-line-strong bg-surface-2 px-4 py-2.5 text-xs font-semibold text-accent transition-colors ${
-                      isBusy
+                      isBusy || !modelId
                         ? "cursor-not-allowed opacity-50"
                         : "cursor-pointer hover:border-accent/40"
                     }`}
+                    onClick={(event) => {
+                      if (!modelId) {
+                        event.preventDefault()
+                        setNotice(
+                          "Select a model before uploading a reference video.",
+                        )
+                      }
+                    }}
                   >
                     {previewUpload.status === "uploading"
                       ? `${previewUpload.progress}%`
@@ -961,9 +1006,13 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                         : "Upload"}
                     <input
                       type="file"
-                      accept="video/mp4,video/webm,video/quicktime"
+                      accept={
+                        referenceVideoLimits
+                          ? referenceVideoAccept(referenceVideoLimits)
+                          : "video/mp4,video/webm,video/quicktime"
+                      }
                       className="hidden"
-                      disabled={isBusy}
+                      disabled={isBusy || !modelId}
                       onChange={(event) => {
                         const file = event.target.files?.[0]
                         event.target.value = ""
@@ -973,6 +1022,13 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                   </label>
                 </div>
                 <input type="hidden" {...register("previewAssetId")} />
+                <span className="text-[10px] text-muted">
+                  {modelId
+                    ? referenceVideoLimits
+                      ? `Model requirements: ${describeReferenceVideoLimits(referenceVideoLimits)}`
+                      : "No reference-video limits are published for this model."
+                    : "Select a model to see reference-video requirements."}
+                </span>
               </Field>
 
               <Field label="Poster Image" error={posterUpload.error ?? undefined}>
@@ -1012,11 +1068,15 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                 <input type="hidden" {...register("posterAssetId")} />
               </Field>
 
-              <Field label="Reference video duration">
+              <Field
+                label="Reference video duration"
+                error={errors.referenceVideoDurationSec?.message}
+              >
                 <div className="flex gap-2">
                   <input
                     type="number"
-                    min={1}
+                    min={referenceVideoLimits?.minDurationSec ?? 1}
+                    max={referenceVideoLimits?.maxDurationSec}
                     step={1}
                     readOnly={!editingReferenceDuration}
                     placeholder="Set from uploaded video"
@@ -1026,6 +1086,13 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                         value === "" || value === null || value === undefined
                           ? undefined
                           : Number(value),
+                      validate: (value) => {
+                        const issue = validateReferenceVideoMetadata(
+                          referenceVideoLimits,
+                          { durationSec: value ?? null },
+                        )[0]
+                        return issue ? issue.message : true
+                      },
                     })}
                     onKeyUp={() => {
                       void trigger("referenceVideoDurationSec")
@@ -1075,7 +1142,7 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                 )}
               </div>
               <p className="mt-2 text-center text-[11px] text-faint">
-                Aspect ratio: {aspectRatio} · {referenceVideoDurationSec ? `${referenceVideoDurationSec}s` : "—"}
+                Aspect ratio: {detectedPreviewAspectRatio ?? "—"} · {referenceVideoDurationSec ? `${referenceVideoDurationSec}s` : "—"}
               </p>
             </div>
           </div>

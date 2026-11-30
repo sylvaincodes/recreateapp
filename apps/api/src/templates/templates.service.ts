@@ -9,10 +9,13 @@ import { Prisma, type TemplateStatus } from "@prisma/client";
 import {
   isReservedSlug,
   normalizeSlug,
+  referenceVideoFormatFromMimeType,
   referenceVideoSecondsFromVersion,
   resolvePricingSnapshot,
+  resolveReferenceVideoLimits,
   resolveTemplatePricingContext,
   suggestSlug,
+  validateReferenceVideoMetadata,
   validateTemplateBindings,
   type AdminTemplate,
   type AdminTemplateVersion,
@@ -90,20 +93,30 @@ export class TemplatesService {
     await this.ensureSlugAvailable(slug);
 
     const published = dto.publishImmediately ?? false;
+    const capabilities = model.capabilities as ModelCapabilities;
     this.assertPromptBindings(
       dto.promptTemplate,
       dto.inputs,
-      model.capabilities as ModelCapabilities,
+      capabilities,
     );
     this.assertVersionConfig({
-      modelCapabilities: model.capabilities as ModelCapabilities,
+      modelCapabilities: capabilities,
       aspectRatio: dto.aspectRatio,
       durationSeconds: dto.durationSeconds,
       resolution: dto.resolution,
+      referenceVideoDurationSec: dto.referenceVideoDurationSec,
+      hasReferenceVideo: Boolean(
+        capabilities.sourceVideoField && dto.previewAssetId,
+      ),
     });
 
     if (published) {
       this.assertPublishAssets(dto.previewAssetId, dto.posterAssetId);
+      await this.assertAssets(
+        dto.previewAssetId,
+        dto.posterAssetId,
+        capabilities,
+      );
     }
 
     const state: TemplateVersionState = published ? "PUBLISHED" : "DRAFT";
@@ -116,7 +129,7 @@ export class TemplatesService {
 
     const prices = Array.isArray(model.prices) ? model.prices : [];
     const pricingContext = resolveTemplatePricingContext({
-      capabilities: model.capabilities as ModelCapabilities,
+      capabilities,
       previewAssetId: dto.previewAssetId,
       referenceVideoDurationSec: dto.referenceVideoDurationSec,
     });
@@ -419,12 +432,23 @@ export class TemplatesService {
       slot: input.slot,
     }));
     this.assertPromptBindings(effectivePrompt, effectiveInputs, capabilities);
+    const effectivePreviewAssetId =
+      dto.previewAssetId ?? template.draftVersion?.previewAssetId;
     this.assertVersionConfig({
       modelCapabilities: capabilities,
       aspectRatio: dto.aspectRatio ?? template.draftVersion?.aspectRatio,
       durationSeconds: dto.durationSeconds ?? template.draftVersion?.durationSec,
       resolution: dto.resolution ?? template.draftVersion?.resolution,
+      referenceVideoDurationSec:
+        dto.referenceVideoDurationSec ??
+        template.draftVersion?.referenceVideoDurationSec,
+      hasReferenceVideo: Boolean(
+        capabilities.sourceVideoField && effectivePreviewAssetId,
+      ),
     });
+    if (effectivePreviewAssetId) {
+      await this.assertAssets(effectivePreviewAssetId, undefined, capabilities);
+    }
 
     try {
       await this.prisma.$transaction(async (tx) => {
@@ -794,9 +818,17 @@ export class TemplatesService {
       aspectRatio: version.aspectRatio,
       durationSeconds: version.durationSec,
       resolution: version.resolution,
+      referenceVideoDurationSec: version.referenceVideoDurationSec,
+      hasReferenceVideo: Boolean(
+        capabilities.sourceVideoField && version.previewAssetId,
+      ),
     });
     this.assertPublishAssets(version.previewAssetId, version.posterAssetId);
-    await this.assertAssets(version.previewAssetId, version.posterAssetId);
+    await this.assertAssets(
+      version.previewAssetId,
+      version.posterAssetId,
+      capabilities,
+    );
   }
 
   private assertPromptBindings(
@@ -829,11 +861,15 @@ export class TemplatesService {
     aspectRatio,
     durationSeconds,
     resolution,
+    referenceVideoDurationSec,
+    hasReferenceVideo,
   }: {
     modelCapabilities: ModelCapabilities;
     aspectRatio?: string;
     durationSeconds?: number;
     resolution?: string;
+    referenceVideoDurationSec?: number | null;
+    hasReferenceVideo?: boolean;
   }) {
     const aspectRatios = modelCapabilities.aspectRatios ?? [];
     if (aspectRatio && aspectRatios.length > 0 && !aspectRatios.includes(aspectRatio)) {
@@ -865,6 +901,19 @@ export class TemplatesService {
         `Resolution ${resolution} is not supported by this model`,
       );
     }
+
+    if (hasReferenceVideo && referenceVideoDurationSec !== undefined) {
+      const limits = resolveReferenceVideoLimits(modelCapabilities);
+      const issue = validateReferenceVideoMetadata(limits, {
+        durationSec: referenceVideoDurationSec,
+      })[0];
+      if (issue) {
+        throw new BadRequestException({
+          message: issue.message,
+          issues: [issue],
+        });
+      }
+    }
   }
 
   private assertPublishAssets(
@@ -884,6 +933,7 @@ export class TemplatesService {
   private async assertAssets(
     previewAssetId?: string | null,
     posterAssetId?: string | null,
+    capabilities?: ModelCapabilities,
   ) {
     if (previewAssetId) {
       const preview = await this.prisma.asset.findUnique({
@@ -891,6 +941,20 @@ export class TemplatesService {
       });
       if (!preview || preview.kind !== "PREVIEW" || preview.bucket !== "PUBLIC") {
         throw new BadRequestException("Invalid preview asset");
+      }
+      if (capabilities?.sourceVideoField) {
+        const limits = resolveReferenceVideoLimits(capabilities);
+        const issue = validateReferenceVideoMetadata(limits, {
+          size: preview.size,
+          mimeType: preview.mimeType,
+          format: referenceVideoFormatFromMimeType(preview.mimeType),
+        })[0];
+        if (issue) {
+          throw new BadRequestException({
+            message: issue.message,
+            issues: [issue],
+          });
+        }
       }
     }
     if (posterAssetId) {
