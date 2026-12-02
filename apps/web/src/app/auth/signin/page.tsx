@@ -3,7 +3,7 @@
 import { use, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { AuthForm } from "@/components/modules/auth"
-import { getToken } from "@/lib/auth-client"
+import { authClient } from "@/lib/auth-client"
 
 type SignInPageProps = {
   searchParams: Promise<{ next?: string | string[] }>
@@ -19,12 +19,19 @@ export default function SignInPage({
 
   useEffect(() => {
     let cancelled = false
-    getToken().then((token) => {
-      if (!cancelled && token) {
-        router.push(next)
-      }
-      setChecking(false)
-    })
+    authClient
+      .getSession()
+      .then((result) => {
+        if (cancelled) return
+        if (result?.data?.user) {
+          router.push(next)
+          return
+        }
+        setChecking(false)
+      })
+      .catch(() => {
+        if (!cancelled) setChecking(false)
+      })
     return () => {
       cancelled = true
     }

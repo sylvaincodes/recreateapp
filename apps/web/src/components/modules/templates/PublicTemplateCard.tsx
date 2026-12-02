@@ -40,11 +40,9 @@ export function PublicTemplateCard({ template }: PublicTemplateCardProps) {
   const creditCost = version?.creditCost ?? 0
   const durationSeconds = version?.durationSeconds ?? 0
 
-  const signInUrl = `/auth/signin?next=/generate/${template.slug}`
-
   return (
     <Link
-      href={signInUrl}
+      href={`/generate/${template.slug}`}
       className="flex flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-all duration-300 hover:-translate-y-0.5 hover:border-accent/40"
       prefetch={true}
     >

@@ -386,11 +386,13 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
   ])
 
   // Re-check the entered duration when the selected model's limits change.
+  // Depend on the model id, not on `referenceVideoLimits`: that value is a new
+  // object every render, which would re-run this effect endlessly.
   useEffect(() => {
     if (getValues("referenceVideoDurationSec") !== undefined) {
       void trigger("referenceVideoDurationSec")
     }
-  }, [getValues, referenceVideoLimits, trigger])
+  }, [getValues, modelId, trigger])
 
   useEffect(() => {
     let cancelled = false
