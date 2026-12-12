@@ -1,7 +1,6 @@
 import type { AdminTemplate } from "@repo/shared"
 import { api } from "@/lib/api"
 import { GenerationForm } from "@/components/modules/dashboard"
-import { DashboardShell } from "@/components/layout"
 
 export default async function GeneratePage({
   params,
@@ -21,22 +20,18 @@ export default async function GeneratePage({
 
   if (!template) {
     return (
-      <DashboardShell>
-        <div className="flex flex-col items-center justify-center min-h-[60vh] text-center">
-          <h2 className="font-display text-xl font-semibold text-foreground">
-            Template not found
-          </h2>
-          {error && <p className="mt-2 text-sm text-muted">{error}</p>}
-        </div>
-      </DashboardShell>
+      <div className="flex flex-col items-center justify-center min-h-[60vh] text-center">
+        <h2 className="font-display text-xl font-semibold text-foreground">
+          Template not found
+        </h2>
+        {error && <p className="mt-2 text-sm text-muted">{error}</p>}
+      </div>
     )
   }
 
   return (
-    // <DashboardShell>
-      <div className="max-w-4xl w-full px-4 py-8">
-        <GenerationForm template={template} />
-      </div>
-    // </DashboardShell>
+    <div className="mx-auto w-full max-w-5xl">
+      <GenerationForm template={template} />
+    </div>
   )
 }

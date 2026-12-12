@@ -1,5 +1,9 @@
 import { Inject, Injectable, NotFoundException } from "@nestjs/common";
-import { compilePrompt, type ModelCapabilities } from "@repo/shared";
+import {
+  compilePrompt,
+  resolveInputValues,
+  type ModelCapabilities,
+} from "@repo/shared";
 import type {
   ProviderDiagnostic,
   ProviderKey,
@@ -44,13 +48,18 @@ export class ProvidersService {
 
     const capabilities = (model?.capabilities as ModelCapabilities) ?? {};
     const version = generation.templateVersion ?? {};
-    const inputValues: Record<string, unknown> = generation.inputValuesJson ?? {};
+    const rawInputValues: Record<string, unknown> = generation.inputValuesJson ?? {};
     const inputs = (version.inputs ?? []).map((input: any) => ({
       key: input.key,
       type: input.type,
       mapsTo: input.mapsTo,
       slot: input.slot,
+      config: input.config,
     }));
+    const { values: inputValues } = resolveInputValues(
+      version.inputs ?? [],
+      rawInputValues,
+    );
 
     const compiled = compilePrompt({
       template: version.promptTemplate ?? "",

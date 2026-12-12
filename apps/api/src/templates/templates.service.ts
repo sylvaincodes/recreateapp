@@ -15,6 +15,7 @@ import {
   resolveReferenceVideoLimits,
   resolveTemplatePricingContext,
   suggestSlug,
+  validateInputDefaultValue,
   validateReferenceVideoMetadata,
   validateTemplateBindings,
   type AdminTemplate,
@@ -76,6 +77,7 @@ export class TemplatesService {
   ) {}
 
   async createTemplate(userId: string, dto: CreateTemplateInput): Promise<AdminTemplate> {
+    this.assertInputDefaults(dto.inputs);
     const model = await this.prisma.model.findUnique({
       where: { id: dto.modelId },
       include: { prices: true },
@@ -419,6 +421,9 @@ export class TemplatesService {
     }
 
     const capabilities = model.capabilities as ModelCapabilities;
+    this.assertInputDefaults(
+      dto.inputs ?? template.draftVersion?.inputs ?? [],
+    );
     const effectivePrompt =
       dto.promptTemplate ?? template.draftVersion?.promptTemplate ?? "";
     const effectiveInputs: PromptBindingInput[] = (
@@ -812,6 +817,7 @@ export class TemplatesService {
     }
 
     const capabilities = model.capabilities as ModelCapabilities;
+    this.assertInputDefaults(version.inputs);
     this.assertPromptBindings(version.promptTemplate, version.inputs, capabilities);
     this.assertVersionConfig({
       modelCapabilities: capabilities,
@@ -829,6 +835,36 @@ export class TemplatesService {
       version.posterAssetId,
       capabilities,
     );
+  }
+
+  private assertInputDefaults(
+    inputs: Array<{
+      key: string;
+      type?: string | null;
+      mapsTo?: string | null;
+      config?: unknown;
+    }>,
+  ) {
+    const issues = inputs
+      .map((input) => {
+        const message = validateInputDefaultValue(input);
+        return message ? { key: input.key, message } : null;
+      })
+      .filter(
+        (issue): issue is { key: string; message: string } => issue !== null,
+      );
+
+    if (issues.length > 0) {
+      throw new BadRequestException({
+        message: issues
+          .map((issue) => `Input "${issue.key}": ${issue.message}`)
+          .join(" "),
+        issues: issues.map((issue) => ({
+          path: `inputs.${issue.key}.config.defaultValue`,
+          message: issue.message,
+        })),
+      });
+    }
   }
 
   private assertPromptBindings(

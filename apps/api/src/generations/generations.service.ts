@@ -10,6 +10,7 @@ import {
 import { GenerationStatus, Prisma, TemplateMapsTo } from "@prisma/client";
 import {
   compilePrompt,
+  resolveInputValues,
   resolvePricingSnapshot,
   resolveReferenceImageLimits,
   resolveReferenceVideoLimits,
@@ -171,6 +172,31 @@ export class GenerationsService {
       });
     }
 
+    // Resolve configured defaults for missing values and reject required
+    // inputs that would otherwise fail later during prompt compilation. This
+    // runs before any credits are reserved.
+    const { values: resolvedInputValues, missingRequired } = resolveInputValues(
+      version.inputs as Array<{
+        key: string;
+        type?: string | null;
+        mapsTo?: string | null;
+        required?: boolean | null;
+        config?: unknown;
+      }>,
+      inputValues,
+    );
+
+    if (missingRequired.length > 0) {
+      const missingLabels = missingRequired.map((key) => {
+        const match = version.inputs.find((input) => input.key === key);
+        return match?.label ?? key;
+      });
+      throw new BadRequestException({
+        message: `Missing required input${missingLabels.length > 1 ? "s" : ""}: ${missingLabels.join(", ")}`,
+        missingInputs: missingRequired,
+      });
+    }
+
     // Reference media must be backed by an asset in our own storage and meet
     // the model's limits. This runs before any credits are reserved.
     await this.assertReferenceMedia(
@@ -180,7 +206,7 @@ export class GenerationsService {
         mapsTo?: string | null;
         required?: boolean | null;
       }>,
-      inputValues,
+      resolvedInputValues,
       capabilities,
       userId,
       authUserId,
@@ -281,7 +307,7 @@ export class GenerationsService {
           userId,
           generatedAt: new Date().toISOString(),
         },
-        inputValuesJson: inputValues,
+        inputValuesJson: resolvedInputValues as Prisma.InputJsonObject,
         idempotencyKey,
       },
       include: { outputAsset: true },
@@ -562,6 +588,7 @@ export class GenerationsService {
         type: input.type,
         mapsTo: input.mapsTo,
         slot: input.slot,
+        config: input.config,
       }));
 
       const rawValues = generation.inputValuesJson;

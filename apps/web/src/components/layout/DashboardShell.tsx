@@ -11,6 +11,8 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   X,
 } from "lucide-react"
@@ -46,6 +48,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>("checking")
   const [profile, setProfile] = useState<Me | null>(null)
   const [retryKey, setRetryKey] = useState(0)
+  const [collapsed, setCollapsed] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -74,6 +77,31 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
       cancelled = true
     }
   }, [pathname, retryKey, router])
+
+  useEffect(() => {
+    try {
+      // Restore the last sidebar state after mount to avoid a hydration mismatch.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCollapsed(window.localStorage.getItem("recreate:sidebar-collapsed") === "1")
+    } catch {
+      // localStorage may be unavailable; keep the default expanded state.
+    }
+  }, [])
+
+  const toggleSidebar = () => {
+    setCollapsed((current) => {
+      const next = !current
+      try {
+        window.localStorage.setItem(
+          "recreate:sidebar-collapsed",
+          next ? "1" : "0",
+        )
+      } catch {
+        // Ignore persistence failures.
+      }
+      return next
+    })
+  }
 
   const handleSignOut = async () => {
     try {
@@ -129,7 +157,7 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     )
   }
 
-  const nav = (
+  const renderNav = (isCollapsed: boolean) => (
     <nav className="flex flex-col gap-1">
       {dashboardNavItems.map((item) => {
         const Icon = item.icon
@@ -139,14 +167,18 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
             key={item.href}
             href={item.href}
             onClick={() => setOpen(false)}
-            className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors ${
+            title={isCollapsed ? item.label : undefined}
+            aria-label={isCollapsed ? item.label : undefined}
+            className={`flex items-center rounded-xl py-2.5 text-sm font-medium transition-colors ${
+              isCollapsed ? "justify-center px-0" : "gap-3 px-3"
+            } ${
               active
                 ? "bg-accent/10 text-accent"
                 : "text-muted hover:bg-surface hover:text-foreground"
             }`}
           >
-            <Icon className="h-4 w-4" />
-            {item.label}
+            <Icon className="h-4 w-4 shrink-0" />
+            {!isCollapsed && <span>{item.label}</span>}
           </Link>
         )
       })}
@@ -164,43 +196,86 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
     </div>
   )
 
-  const footerLinks = (
+  const renderFooter = (isCollapsed: boolean) => (
     <div className="space-y-1 border-t border-line pt-4">
-      {userCard}
+      {!isCollapsed && userCard}
       <Link
         href="/"
         onClick={() => setOpen(false)}
-        className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-muted transition-colors hover:bg-surface hover:text-foreground"
+        title={isCollapsed ? "Back to site" : undefined}
+        aria-label={isCollapsed ? "Back to site" : undefined}
+        className={`flex items-center rounded-xl py-2.5 text-sm text-muted transition-colors hover:bg-surface hover:text-foreground ${
+          isCollapsed ? "justify-center px-0" : "gap-3 px-3"
+        }`}
       >
-        <ArrowLeft className="h-4 w-4" />
-        Back to site
+        <ArrowLeft className="h-4 w-4 shrink-0" />
+        {!isCollapsed && <span>Back to site</span>}
       </Link>
       <button
         onClick={handleSignOut}
-        className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-muted transition-colors hover:bg-surface hover:text-red-400"
+        title={isCollapsed ? "Sign out" : undefined}
+        aria-label={isCollapsed ? "Sign out" : undefined}
+        className={`flex w-full items-center rounded-xl py-2.5 text-sm text-muted transition-colors hover:bg-surface hover:text-red-400 ${
+          isCollapsed ? "justify-center px-0" : "gap-3 px-3"
+        }`}
       >
-        <LogOut className="h-4 w-4" />
-        Sign out
+        <LogOut className="h-4 w-4 shrink-0" />
+        {!isCollapsed && <span>Sign out</span>}
       </button>
     </div>
   )
 
   return (
     <div className="flex min-h-screen bg-base">
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-line bg-base-soft lg:flex">
-        <div className="flex h-16 items-center border-b border-line px-6">
-          <Link
-            href="/dashboard"
-            className="flex items-baseline gap-2 font-display text-lg font-bold tracking-tight text-foreground"
+      <aside
+        className={`sticky top-0 hidden h-screen shrink-0 flex-col border-r border-line bg-base-soft transition-[width] duration-200 lg:flex ${
+          collapsed ? "w-20" : "w-64"
+        }`}
+      >
+        <div
+          className={`flex h-16 shrink-0 items-center border-b border-line ${
+            collapsed ? "justify-center gap-1 px-1.5" : "justify-between px-6"
+          }`}
+        >
+          {collapsed ? (
+            <Link
+              href="/dashboard"
+              title="Recreate Studio"
+              aria-label="Recreate Studio"
+              className="flex h-8 w-8 items-center justify-center rounded-xl text-accent transition-colors hover:bg-surface"
+            >
+              <Film className="h-5 w-5" />
+            </Link>
+          ) : (
+            <Link
+              href="/dashboard"
+              className="flex items-baseline gap-2 font-display text-lg font-bold tracking-tight text-foreground"
+            >
+              Recreate
+              <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-accent">
+                Studio
+              </span>
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-expanded={!collapsed}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className="rounded-full p-1.5 text-muted transition-colors hover:bg-surface hover:text-accent"
           >
-            Recreate
-            <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-accent">
-              Studio
-            </span>
-          </Link>
+            {collapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
+          </button>
         </div>
-        <div className="flex-1 overflow-y-auto p-4">{nav}</div>
-        <div className="p-4">{footerLinks}</div>
+        <div className={`flex-1 overflow-y-auto ${collapsed ? "p-2" : "p-4"}`}>
+          {renderNav(collapsed)}
+        </div>
+        <div className={collapsed ? "p-2" : "p-4"}>{renderFooter(collapsed)}</div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -229,8 +304,8 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
               className="absolute left-0 top-16 h-[calc(100%-4rem)] w-64 border-r border-line bg-base-soft p-4"
               onClick={(e) => e.stopPropagation()}
             >
-              {nav}
-              <div className="mt-4">{footerLinks}</div>
+              {renderNav(false)}
+              <div className="mt-4">{renderFooter(false)}</div>
             </div>
           </div>
         )}

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ReferenceSyntax, } from './placeholders.js';
 import { placeholderKeySchema } from './placeholders.js';
+import { validateInputDefaultValue } from './template-inputs.js';
 import {
   referenceImageLimitsSchema,
   type ReferenceImageLimits,
@@ -12,6 +13,7 @@ import { slugSchema } from './slug.js';
 import { providerKeySchema, type ProviderKey } from './video/providers/provider-key.js';
 
 export * from './placeholders.js';
+export * from './template-inputs.js';
 export * from './pricing.js';
 export * from './pricing-rules.js';
 export * from './provider-settings.js';
@@ -45,18 +47,29 @@ const mapsToSchema = mapsToUnionSchema.transform((value) => value.toUpperCase() 
   | 'END_FRAME'
   | 'MODEL_PARAM');
 
-export const templateInputSchema = z.object({
-  key: placeholderKeySchema,
-  type: inputTypeEnum,
-  label: z.string().min(1, "Display label is required"),
-  helpText: z.string().optional(),
-  required: z.boolean().default(true),
-  sortOrder: z.number().int().nonnegative().default(0),
-  config: z.record(z.any()).optional(),
-  mapsTo: mapsToSchema,
-  slot: z.number().int().nonnegative().optional(),
-  promptHint: z.string().optional(),
-});
+export const templateInputSchema = z
+  .strictObject({
+    key: placeholderKeySchema,
+    type: inputTypeEnum,
+    label: z.string().min(1, "Display label is required"),
+    helpText: z.string().optional(),
+    required: z.boolean().default(true),
+    sortOrder: z.number().int().nonnegative().default(0),
+    config: z.record(z.any()).optional(),
+    mapsTo: mapsToSchema,
+    slot: z.number().int().nonnegative().optional(),
+    promptHint: z.string().optional(),
+  })
+  .superRefine((input, ctx) => {
+    const message = validateInputDefaultValue(input);
+    if (message) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["config", "defaultValue"],
+        message,
+      });
+    }
+  });
 
 export const generateVideoRequestSchema = z.object({
   templateId: z.string().uuid("Invalid template ID format"),
@@ -496,6 +509,8 @@ export interface TemplateInputConfig {
     min?: number;
     max?: number;
     step?: number;
+    maxLength?: number;
+    placeholder?: string;
     defaultValue?: any;
     [key: string]: any;
   };

@@ -334,6 +334,188 @@ describe("GenerationsService reference media validation", () => {
   });
 });
 
+describe("GenerationsService input defaults", () => {
+  function templateWithInputs(
+    inputs: Array<Record<string, unknown>>,
+    promptTemplate = "hello {{name}}",
+  ) {
+    return {
+      ...template,
+      publishedVersion: {
+        ...template.publishedVersion,
+        inputs,
+        promptTemplate,
+      },
+    };
+  }
+
+  it("rejects a missing required value before reserving credits", async () => {
+    mockPrisma.template.findUnique.mockResolvedValue(
+      templateWithInputs([{ key: "name", type: "TEXT", required: true }]),
+    );
+    const service = makeService();
+
+    await expect(
+      service.createGeneration({
+        userId: "user-1",
+        templateId: "template-1",
+        inputValues: {},
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(mockReservations.reserve).not.toHaveBeenCalled();
+    expect(mockCredits.reserveCredits).not.toHaveBeenCalled();
+    expect(mockPrisma.generation.create).not.toHaveBeenCalled();
+  });
+
+  it("fills an optional default into the persisted input values", async () => {
+    mockPrisma.template.findUnique.mockResolvedValue(
+      templateWithInputs([
+        {
+          key: "name",
+          type: "TEXT",
+          required: false,
+          config: { defaultValue: "a smiling dentist" },
+        },
+      ]),
+    );
+    const service = makeService();
+
+    await service.createGeneration({
+      userId: "user-1",
+      templateId: "template-1",
+      inputValues: {},
+    });
+
+    expect(mockPrisma.generation.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          inputValuesJson: { name: "a smiling dentist" },
+        }),
+      }),
+    );
+  });
+
+  it("fills a required default instead of rejecting the request", async () => {
+    mockPrisma.template.findUnique.mockResolvedValue(
+      templateWithInputs([
+        {
+          key: "name",
+          type: "TEXT",
+          required: true,
+          config: { defaultValue: "default subject" },
+        },
+      ]),
+    );
+    const service = makeService();
+
+    await service.createGeneration({
+      userId: "user-1",
+      templateId: "template-1",
+      inputValues: {},
+    });
+
+    expect(mockPrisma.generation.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          inputValuesJson: { name: "default subject" },
+        }),
+      }),
+    );
+  });
+
+  it("does not overwrite a supplied value with the default", async () => {
+    mockPrisma.template.findUnique.mockResolvedValue(
+      templateWithInputs([
+        {
+          key: "name",
+          type: "TEXT",
+          required: false,
+          config: { defaultValue: "example" },
+        },
+      ]),
+    );
+    const service = makeService();
+
+    await service.createGeneration({
+      userId: "user-1",
+      templateId: "template-1",
+      inputValues: { name: "custom" },
+    });
+
+    expect(mockPrisma.generation.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ inputValuesJson: { name: "custom" } }),
+      }),
+    );
+  });
+
+  it("never replaces a submitted image with a configured default", async () => {
+    mockPrisma.template.findUnique.mockResolvedValue(
+      templateWithInputs([
+        {
+          key: "hero",
+          type: "IMAGE",
+          mapsTo: "REFERENCE_IMAGE",
+          required: true,
+          config: { defaultValue: "https://uploads.example.com/other.png" },
+        },
+      ], "Recreate @hero"),
+    );
+    mockModels.getById.mockResolvedValue({
+      ...model,
+      capabilities: {
+        maxReferenceImages: 1,
+        referenceSyntax: { token: "@Image {n}", startIndex: 1 },
+      },
+    });
+    const service = makeService();
+
+    await service.createGeneration({
+      userId: "user-1",
+      templateId: "template-1",
+      inputValues: { hero: "https://uploads.example.com/hero.png" },
+    });
+
+    expect(mockPrisma.generation.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          inputValuesJson: { hero: "https://uploads.example.com/hero.png" },
+        }),
+      }),
+    );
+  });
+
+  it("compiles the resolved values into the provider prompt", async () => {
+    const adapter = new MockVideoAdapter({ providerKey: "FAL" });
+    const submit = vi.spyOn(adapter, "submit");
+    mockPrisma.generation.findUnique.mockResolvedValue({
+      ...createdGeneration,
+      status: GenerationStatus.QUEUED,
+      inputValuesJson: { name: "a smiling dentist" },
+      templateVersion: {
+        ...template.publishedVersion,
+        inputs: [
+          {
+            key: "name",
+            type: "TEXT",
+            required: false,
+            config: { defaultValue: "a smiling dentist" },
+          },
+        ],
+        promptTemplate: "hello {{name}}",
+      },
+    });
+    const service = makeService(createVideoProviderRegistry([adapter]));
+
+    await (service as any).processGeneration("generation-1");
+
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({ compiledPrompt: "hello a smiling dentist" }),
+    );
+  });
+});
+
 describe("GenerationsService response sanitization", () => {
   it("strips internal output URL from inputValuesJson", () => {
     const service = makeService();

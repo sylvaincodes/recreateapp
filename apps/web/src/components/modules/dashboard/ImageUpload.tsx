@@ -19,6 +19,8 @@ interface ImageUploadProps {
   label?: string
   modelId?: string
   limits?: ReferenceImageLimits | null
+  id?: string
+  describedBy?: string
 }
 
 async function readImageDimensions(file: File) {
@@ -50,6 +52,8 @@ export function ImageUpload({
   label = "Reference Image",
   modelId,
   limits,
+  id,
+  describedBy,
 }: ImageUploadProps) {
   const resolvedLimits = resolveReferenceImageLimits(
     limits ? { referenceImageLimits: limits } : undefined,
@@ -135,7 +139,10 @@ export function ImageUpload({
 
   return (
     <div className="space-y-2">
-      <label className="flex items-center gap-2 text-sm font-medium text-foreground">
+      <label
+        htmlFor={id}
+        className="flex items-center gap-2 text-sm font-medium text-foreground"
+      >
         {label}
       </label>
       <p className="text-[10px] text-muted">
@@ -174,9 +181,11 @@ export function ImageUpload({
         <div className="flex items-center gap-3 p-3 rounded-lg border border-line-strong bg-surface-2/50">
           <input
             ref={fileInputRef}
+            id={id}
             type="file"
             accept={accept}
             onChange={handleFileChange}
+            aria-describedby={describedBy}
             className="hidden"
           />
           <Upload className="h-6 w-6 text-muted" />

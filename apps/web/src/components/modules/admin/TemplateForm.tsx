@@ -41,6 +41,8 @@ import {
   describeReferenceVideoLimits,
   extractPlaceholders,
   groupModelPickerItems,
+  inputDefaultValue,
+  normalizeInputOptions,
   normalizeSlug,
   providerLabel,
   referenceVideoAccept,
@@ -448,7 +450,15 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
   const sampleValues = Object.fromEntries(
     inputs
       .filter((input) => input.type !== "IMAGE")
-      .map((input) => [input.key, input.label || input.key]),
+      .map((input) => {
+        const defaultValue = inputDefaultValue(input)
+        return [
+          input.key,
+          defaultValue !== undefined && defaultValue !== null
+            ? String(defaultValue)
+            : input.label || input.key,
+        ]
+      }),
   )
   const compiled = compilePrompt({
     template: promptTemplate,
@@ -1644,6 +1654,16 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                             if (type !== "IMAGE" && mapsTo === "REFERENCE_IMAGE") {
                               setValue(`inputs.${index}.mapsTo`, "PROMPT_TEXT")
                             }
+                            if (type === "IMAGE") {
+                              setValue(
+                                `inputs.${index}.config.defaultValue`,
+                                undefined,
+                              )
+                              setValue(
+                                `inputs.${index}.config.placeholder`,
+                                undefined,
+                              )
+                            }
                           }}
                           className="input text-xs"
                         >
@@ -1675,6 +1695,94 @@ export function TemplateForm({ mode, template }: TemplateFormProps) {
                         </select>
                       </Field>
                     </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <Field
+                        label="Help text"
+                        error={errors.inputs?.[index]?.helpText?.message}
+                      >
+                        <input
+                          {...register(`inputs.${index}.helpText`)}
+                          type="text"
+                          placeholder="Shown under the field for users"
+                          className="input text-xs"
+                        />
+                      </Field>
+
+                      {input.type !== "IMAGE" && (
+                        <Field label="Placeholder">
+                          <input
+                            {...register(`inputs.${index}.config.placeholder`)}
+                            type="text"
+                            placeholder="Short example shown inside the field"
+                            className="input text-xs"
+                          />
+                        </Field>
+                      )}
+                    </div>
+
+                    {input.type !== "IMAGE" && (
+                      <Field
+                        label="Default value"
+                        error={
+                          errors.inputs?.[index]?.config?.defaultValue
+                            ?.message as string | undefined
+                        }
+                      >
+                        {input.type === "SELECT" ? (
+                          <select
+                            {...register(`inputs.${index}.config.defaultValue`, {
+                              setValueAs: (value) =>
+                                value === "" ? undefined : value,
+                            })}
+                            className="input text-xs"
+                          >
+                            <option value="">No default</option>
+                            {normalizeInputOptions(input.config?.options).map(
+                              (option) => (
+                                <option key={option} value={option}>
+                                  {option}
+                                </option>
+                              ),
+                            )}
+                          </select>
+                        ) : input.type === "NUMBER" ? (
+                          <input
+                            {...register(`inputs.${index}.config.defaultValue`, {
+                              setValueAs: (value) =>
+                                value === "" ? undefined : Number(value),
+                            })}
+                            type="number"
+                            step="any"
+                            className="input text-xs"
+                          />
+                        ) : input.type === "TOGGLE" ? (
+                          <select
+                            {...register(`inputs.${index}.config.defaultValue`, {
+                              setValueAs: (value) =>
+                                value === ""
+                                  ? undefined
+                                  : value === "true",
+                            })}
+                            className="input text-xs"
+                          >
+                            <option value="">No default</option>
+                            <option value="true">On</option>
+                            <option value="false">Off</option>
+                          </select>
+                        ) : (
+                          <input
+                            {...register(`inputs.${index}.config.defaultValue`, {
+                              setValueAs: (value) =>
+                                value === "" ? undefined : value,
+                            })}
+                            type="text"
+                            placeholder="Example text users can edit"
+                            className="input text-xs"
+                          />
+                        )}
+                      </Field>
+                    )}
 
                     {input.type === "IMAGE" && (
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

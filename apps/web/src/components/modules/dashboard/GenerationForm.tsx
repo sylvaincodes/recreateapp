@@ -4,6 +4,14 @@ import { Button } from "@/components/ui/button"
 import { ApiError, api } from "@/lib/api"
 import { downloadVideo, videoFileName } from "@/lib/download-video"
 import {
+  applyGenerationDefaults,
+  buildGenerationDefaults,
+  generationInputDefaultValue,
+  generationInputMaxLength,
+  generationInputPlaceholder,
+  generationSelectOptions,
+} from "@/lib/generation-form"
+import {
   resolveReferenceImageLimits,
   type AdminGeneration,
   type AdminTemplate,
@@ -22,7 +30,7 @@ import {
   Text as TextIcon,
   Video,
 } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { GenerationVideoModal } from "./GenerationVideoModal"
 import { ImageUpload } from "./ImageUpload"
 
@@ -34,7 +42,6 @@ type TemplateInputField = {
   required: boolean
   mapsTo: TemplateMapsToKind
   slot?: number | null
-  promptHint?: string | null
   config?: unknown
 }
 
@@ -101,19 +108,38 @@ export function GenerationForm({ template, variant = "page" }: GenerationFormPro
     required: input.required,
     mapsTo: input.mapsTo as TemplateMapsToKind,
     slot: input.slot,
-    promptHint: input.promptHint,
     config: input.config,
   }))
 
-  const promptFields = fields.filter((f) => isPromptTextInput(f) && !isImageInput(f))
+  const promptFields = fields.filter(
+    (f) => isPromptTextInput(f) && !isImageInput(f),
+  )
+  const selectFields = promptFields.filter((f) => f.type === "SELECT")
   const imageFields = fields.filter((f) => isImageInput(f))
+  const versionId = version?.id ?? null
+  const versionInputs = version?.inputs
 
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isPolling, setIsPolling] = useState(false)
   const [generation, setGeneration] = useState<AdminGeneration | null>(null)
   const [videoModalOpen, setVideoModalOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [formValues, setFormValues] = useState<Record<string, string | null>>({})
+  const [formValues, setFormValues] = useState<Record<string, string | null>>(
+    () => buildGenerationDefaults(versionInputs ?? []),
+  )
+  const formVersionIdRef = useRef(versionId)
+
+  useEffect(() => {
+    if (!versionId) return
+
+    const isNewVersion = formVersionIdRef.current !== versionId
+    formVersionIdRef.current = versionId
+    const defaults = buildGenerationDefaults(versionInputs ?? [])
+
+    setFormValues((current) =>
+      applyGenerationDefaults(current, defaults, isNewVersion),
+    )
+  }, [versionId, versionInputs])
 
   const [balance, setBalance] = useState<number | null>(null)
   const [pricing, setPricing] = useState<PricingPreviewResponse | null>(null)
@@ -199,6 +225,16 @@ export function GenerationForm({ template, variant = "page" }: GenerationFormPro
     e.preventDefault()
     setError(null)
 
+    const missingSelect = selectFields.find(
+      (field) =>
+        field.required &&
+        String(formValues[field.key] ?? "").trim().length === 0,
+    )
+    if (missingSelect) {
+      setError(`Choose a value for ${missingSelect.label}.`)
+      return
+    }
+
     try {
       setIsSubmitting(true)
 
@@ -280,7 +316,7 @@ export function GenerationForm({ template, variant = "page" }: GenerationFormPro
       className={
         isModal
           ? "flex min-h-full flex-col gap-3 lg:h-full"
-          : "my-4 flex h-full max-h-[85vh] flex-col gap-4"
+          : "flex flex-col gap-4"
       }
     >
       {error && (
@@ -308,7 +344,7 @@ export function GenerationForm({ template, variant = "page" }: GenerationFormPro
         className={
           isModal
             ? "grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]"
-            : "grid h-full grid-cols-1 gap-6 lg:grid-cols-3"
+            : "grid grid-cols-1 gap-6 lg:grid-cols-3"
         }
       >
         {/* Left Column: Text Inputs */}
@@ -316,11 +352,11 @@ export function GenerationForm({ template, variant = "page" }: GenerationFormPro
           className={
             isModal
               ? "flex min-h-0 flex-col gap-3 lg:overflow-y-auto lg:pr-1"
-              : "flex h-full flex-col gap-4 lg:col-span-2"
+              : "flex min-w-0 flex-col gap-4 lg:col-span-2"
           }
         >
           <div className={`rounded-xl border border-line bg-surface ${isModal ? "p-3" : "p-4"}`}>
-            <div className={`flex items-center gap-2 rounded-lg border border-line/50 bg-surface-2/30 px-3 py-2 ${isModal ? "mb-3" : "mb-4"}`}>
+            <div className="mb-3 flex items-center gap-2 rounded-lg border border-line/50 bg-surface-2/30 px-3 py-2">
               <TextIcon className="h-4 w-4 text-accent" />
               <span className="font-mono text-[10px] uppercase tracking-wider text-accent">
                 Text Prompts
@@ -328,28 +364,89 @@ export function GenerationForm({ template, variant = "page" }: GenerationFormPro
             </div>
 
             {promptFields.length > 0 ? (
-              <div className={isModal ? "grid gap-3 sm:grid-cols-2" : "space-y-3"}>
+              <div className="grid gap-6 sm:grid-cols-2">
                 {promptFields.map((field) => {
                   const value = formValues[field.key]
+                  const fieldId = `generation-input-${field.key}`
+                  const helpId = `${fieldId}-help`
+                  const defaultValue = generationInputDefaultValue(field)
+                  const placeholder =
+                    generationInputPlaceholder(field) ?? "Enter prompt text"
 
                   return (
                     <div key={field.key} className="space-y-2">
-                      <label className="flex items-center gap-2 text-sm font-medium text-foreground">
+                      <label
+                        htmlFor={fieldId}
+                        className="flex items-center gap-2 text-sm font-medium text-foreground"
+                      >
                         {field.label}
                         {field.required && <span className="ml-auto text-xs text-accent">Required</span>}
                       </label>
                       {field.helpText && (
-                        <p className="text-[10px] text-muted">{field.helpText}</p>
+                        <p id={helpId} className="text-[10px] text-muted">
+                          {field.helpText}
+                        </p>
                       )}
-                      <input
-                        type="text"
-                        placeholder={field.promptHint ?? "Enter prompt text"}
-                        value={value ?? ""}
-                        onChange={(e) =>
-                          setFormValues({ ...formValues, [field.key]: e.target.value })
-                        }
-                        className="w-full rounded-full border border-line-strong bg-surface py-2 pl-4 pr-4 text-sm text-foreground outline-none transition-colors focus:border-accent/60 placeholder:text-faint"
-                      />
+                      {field.type === "SELECT" ? (
+                        <select
+                          id={fieldId}
+                          value={value ?? ""}
+                          required={field.required}
+                          aria-describedby={field.helpText ? helpId : undefined}
+                          onChange={(e) =>
+                            setFormValues((current) => ({
+                              ...current,
+                              [field.key]: e.target.value,
+                            }))
+                          }
+                          className="w-full rounded-full border border-line-strong bg-surface py-2 pl-4 pr-4 text-sm text-foreground outline-none transition-colors focus:border-accent/60"
+                        >
+                          <option value="" disabled={field.required}>
+                            {field.required ? "Choose..." : "None"}
+                          </option>
+                          {generationSelectOptions(field).map((option) => (
+                            <option key={option} value={option}>
+                              {option}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          id={fieldId}
+                          type="text"
+                          placeholder={placeholder}
+                          value={value ?? ""}
+                          maxLength={generationInputMaxLength(field)}
+                          aria-describedby={field.helpText ? helpId : undefined}
+                          onChange={(e) =>
+                            setFormValues((current) => ({
+                              ...current,
+                              [field.key]: e.target.value,
+                            }))
+                          }
+                          className="w-full rounded-full border border-line-strong bg-surface py-2 pl-4 pr-4 text-sm text-foreground outline-none transition-colors focus:border-accent/60 placeholder:text-faint"
+                        />
+                      )}
+                      {defaultValue !== undefined && (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[10px] text-faint">
+                            Example text, edit it before generating.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFormValues((current) => ({
+                                ...current,
+                                [field.key]: defaultValue,
+                              }))
+                              setError(null)
+                            }}
+                            className="text-[10px] font-medium text-accent transition-colors hover:underline"
+                          >
+                            Reset to example
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )
                 })}
@@ -362,7 +459,7 @@ export function GenerationForm({ template, variant = "page" }: GenerationFormPro
           </div>
 
           <div className={`rounded-xl border border-line bg-surface ${isModal ? "p-3" : "p-4"}`}>
-            <div className={`flex items-center gap-2 rounded-lg border border-line/50 bg-surface-2/30 px-3 py-2 ${isModal ? "mb-3" : "mb-4"}`}>
+            <div className="mb-3 flex items-center gap-2 rounded-lg border border-line/50 bg-surface-2/30 px-3 py-2">
               <ImageIcon className="h-4 w-4 text-accent" />
               <span className="font-mono text-[10px] uppercase tracking-wider text-accent">
                 Reference Images
@@ -373,24 +470,29 @@ export function GenerationForm({ template, variant = "page" }: GenerationFormPro
               <div className={isModal ? "grid gap-3 sm:grid-cols-2" : "space-y-3"}>
                 {imageFields.map((field) => {
                   const value = formValues[field.key]
+                  const fieldId = `generation-image-${field.key}`
+                  const helpId = `${fieldId}-help`
 
                   return (
                     <div key={field.key} className="space-y-2">
-                      {/* <label className="flex items-center gap-2 text-sm font-medium text-foreground">
-                        {field.label}
-                        {field.required && <span className="ml-auto text-xs text-accent">Required</span>}
-                      </label> */}
                       {field.helpText && (
-                        <p className="text-[10px] text-muted">{field.helpText}</p>
+                        <p id={helpId} className="text-[10px] text-muted">
+                          {field.helpText}
+                        </p>
                       )}
                       <ImageUpload
                         value={value ?? null}
                         onChange={(val) =>
-                          setFormValues({ ...formValues, [field.key]: val })
+                          setFormValues((current) => ({
+                            ...current,
+                            [field.key]: val,
+                          }))
                         }
                         label={field.label}
                         modelId={version?.modelId}
                         limits={referenceImageLimits}
+                        id={fieldId}
+                        describedBy={field.helpText ? helpId : undefined}
                       />
                     </div>
                   )
@@ -411,7 +513,9 @@ export function GenerationForm({ template, variant = "page" }: GenerationFormPro
           className={
             isModal
               ? "flex min-h-0 flex-col gap-3 lg:h-full"
-              : "flex h-full flex-col gap-4"
+              : `flex flex-col gap-4 ${
+                  generation ? "" : "lg:sticky lg:top-6 lg:self-start"
+                }`
           }
         >
           {/* Credit info */}
@@ -504,7 +608,9 @@ export function GenerationForm({ template, variant = "page" }: GenerationFormPro
             </Button>
             {/* Generation status & result */}
             <div
-              className={`min-h-0 flex-1 rounded-xl border border-line bg-surface ${isModal ? "overflow-y-auto p-3" : "p-4"}`}
+              className={`rounded-xl border border-line bg-surface ${
+                isModal ? "min-h-0 flex-1 overflow-y-auto p-3" : "p-4"
+              }`}
             >
               <div className="flex items-center justify-between mb-3">
                 <span className="font-mono text-[10px] uppercase tracking-wider text-faint">
