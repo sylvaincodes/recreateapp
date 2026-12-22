@@ -243,3 +243,7 @@ Admin model management and provider capabilities.
 Admin overview for platform operations and moderation.
 
 </details>
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
