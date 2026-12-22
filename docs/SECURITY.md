@@ -3,6 +3,24 @@
 This document describes the current security controls, the threats they address, and the
 gaps that must be closed before production.
 
+## Reporting a vulnerability
+
+**Please do not open a public GitHub issue for security vulnerabilities.**
+
+Use one of these private channels:
+
+1. **GitHub Private Vulnerability Reporting** (preferred): open the repository's **Security** tab and click **Report a vulnerability**.
+2. **Email:** `security@your-domain.example` (replace with a real project security contact before going public).
+
+Include, when possible:
+
+- A clear description of the issue and affected component
+- Steps to reproduce or a proof of concept
+- Impact assessment (what an attacker can do)
+- Any suggested fix or mitigation
+
+We aim to acknowledge reports within 3 business days and provide a status update after triage. If the issue is confirmed, we will coordinate a fix and disclosure timeline with you.
+
 ## Authentication
 
 - Neon Auth issues JWTs to the web client.
